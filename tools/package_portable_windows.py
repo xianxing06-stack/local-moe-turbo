@@ -96,7 +96,31 @@ def copy_msvc_runtime_dlls(py_dir: Path, bin_dir: Path) -> None:
         for root in search_dirs:
             if not root.exists():
                 continue
-            hit = find_first(root, [dll])
+            direct = root / dll
+            hit = direct if direct.is_file() else find_first(root, [dll])
+            if hit:
+                shutil.copy2(hit, bin_dir / dll)
+                print(f"  + bin/{dll} ({(bin_dir / dll).stat().st_size / 1024:.0f} KiB)", flush=True)
+                break
+
+    # Bundle OpenSSL 3 x64 DLLs linked by llama-common.dll / llama-server-impl.dll when CMake detects OpenSSL
+    ssl_dirs = [
+        Path(r"C:\Program Files\OpenSSL\bin"),
+        Path(r"C:\Program Files\OpenSSL-Win64\bin"),
+    ]
+    if os.environ.get("OPENSSL_ROOT_DIR"):
+        ssl_dirs.insert(0, Path(os.environ["OPENSSL_ROOT_DIR"]) / "bin")
+    for p in os.environ.get("PATH", "").split(os.pathsep):
+        if p and "openssl" in p.lower():
+            ssl_dirs.append(Path(p))
+    for dll in ("libssl-3-x64.dll", "libcrypto-3-x64.dll"):
+        if (bin_dir / dll).exists():
+            continue
+        for root in ssl_dirs:
+            if not root.exists():
+                continue
+            direct = root / dll
+            hit = direct if direct.is_file() else find_first(root, [dll])
             if hit:
                 shutil.copy2(hit, bin_dir / dll)
                 print(f"  + bin/{dll} ({(bin_dir / dll).stat().st_size / 1024:.0f} KiB)", flush=True)
