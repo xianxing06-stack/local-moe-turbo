@@ -80,14 +80,20 @@ function Find-Exe([string[]]$Candidates) {
 }
 
 if ($Engine -eq "mantissa") {
-    $mantissaRoot = Join-Path $RepoRoot "engines\mantissa"
+    $mantissaRoot = @(
+        (Join-Path $RepoRoot "mantissa"),
+        (Join-Path $RepoRoot "engines\mantissa")
+    ) | Where-Object { Test-Path (Join-Path $_ "serve\server.py") } | Select-Object -First 1
+    if (-not $mantissaRoot) { throw "Mantissa serve\server.py not found." }
     $exe = Find-Exe @(
+        (Join-Path $RepoRoot "bin\mantissa-ik2.exe"),
         (Join-Path $mantissaRoot "build\mantissa-ik2.exe"),
         (Join-Path $mantissaRoot "build\Release\mantissa-ik2.exe")
     )
     if (-not $exe) {
-        throw "mantissa-ik2.exe not found. Run .\scripts\windows\setup_and_build.ps1 -Engine mantissa first."
+        throw "mantissa-ik2.exe not found. Use the portable ZIP or run .\scripts\windows\setup_and_build.ps1 -Engine mantissa first."
     }
+    $env:PATH = "$(Split-Path $exe -Parent);$env:PATH"
 
     # Export tuned IK2_* env vars from profiles.json
     $envMap = @{}
@@ -107,8 +113,21 @@ if ($Engine -eq "mantissa") {
     $cacheGb = [string]$P.cache_gb
     $eos = [string]$P.eos_token_id
 
+    $py = @(
+        (Join-Path $RepoRoot "python\python.exe"),
+        (Get-Command python -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }),
+        (Get-Command py -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
+    ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    $tokDir = Join-Path $mantissaRoot "ik2\tokenizer"
+    if (-not (Test-Path (Join-Path $tokDir "vocab.json"))) {
+        $tokScript = Join-Path $mantissaRoot "tools\strata_tokenizer.py"
+        $tplPath = Join-Path $mantissaRoot "tools\ik2\chat_template.jinja"
+        $tokArgs = @($tokScript, "--gguf", $ModelPath, "--out", (Join-Path $mantissaRoot "ik2"))
+        if (Test-Path $tplPath) { $tokArgs += @("--chat-template", $tplPath) }
+        & $py @tokArgs
+    }
+
     if ($Mode -eq "server") {
-        $tokDir = Join-Path $mantissaRoot "ik2\tokenizer"
         $runtimeCfgPath = Join-Path $RepoRoot "configs\.runtime_mantissa_$Profile.json"
         $cfgObj = [ordered]@{
             exe        = $exe
@@ -124,20 +143,18 @@ if ($Engine -eq "mantissa") {
             tokenizer  = $tokDir
             model_name = "inkling-2-mini-base"
         }
-        $cfgObj | ConvertTo-Json -Depth 5 | Set-Content -Path $runtimeCfgPath -Encoding UTF8
+        $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+        [System.IO.File]::WriteAllText($runtimeCfgPath, ($cfgObj | ConvertTo-Json -Depth 5), $utf8NoBom)
 
-        $py = if (Get-Command python -ErrorAction SilentlyContinue) { "python" } else { "py" }
         Write-Host "`n[SERVE] Starting Mantissa OpenAI server on http://127.0.0.1:$Port/v1/completions" -ForegroundColor Green
         Write-Host "        Raw Base Completion endpoint: POST http://127.0.0.1:$Port/v1/completions" -ForegroundColor Yellow
         & $py (Join-Path $mantissaRoot "serve\server.py") --engine mantissa --config $runtimeCfgPath --host 127.0.0.1 --port $Port
     } else {
         Write-Host "`n[CLI] Running mantissa-ik2 CLI benchmark ($MaxTokens tokens)..." -ForegroundColor Green
-        # Quick tokenization via python if tokenizer.json is available, otherwise default token sequence
         $tokIds = "791,6864,315,9822,374"
-        $tokJson = Join-Path $mantissaRoot "ik2\tokenizer\tokenizer.json"
-        if (Test-Path $tokJson) {
-            $py = if (Get-Command python -ErrorAction SilentlyContinue) { "python" } else { "py" }
-            $enc = & $py -c "import sys; sys.path.insert(0, r'$mantissaRoot'); from serve.server import load_tokenizer; t=load_tokenizer(r'$(Split-Path $tokJson)'); print(','.join(map(str, t.encode(sys.argv[1], parse_special=False))))" $Prompt 2>$null
+        if (Test-Path (Join-Path $tokDir "vocab.json")) {
+            $toolsDir = Join-Path $mantissaRoot "tools"
+            $enc = & $py -c "import sys; sys.path.insert(0, r'$toolsDir'); import strata_tokenizer as ST; t = ST.Tokenizer.from_dir(r'$tokDir'); print(','.join(map(str, t.encode(sys.argv[1], parse_special=False))))" $Prompt 2>$null
             if ($LASTEXITCODE -eq 0 -and $enc) { $tokIds = $enc.Trim() }
         }
         & $exe --model $ModelPath --max-context $Context --chunk 512 --cache-gb $cacheGb --threads $Threads --eos $eos --tokens $tokIds --gen $MaxTokens
@@ -151,18 +168,20 @@ if ($Engine -eq "mantissa") {
 
     if ($Mode -eq "server") {
         $exe = Find-Exe @(
+            (Join-Path $RepoRoot "bin\llama-server.exe"),
             (Join-Path $bld "bin\llama-server.exe"),
             (Join-Path $bld "bin\Release\llama-server.exe")
         )
-        if (-not $exe) { throw "llama-server.exe not found. Run .\scripts\windows\setup_and_build.ps1 -Engine llamacpp first." }
+        if (-not $exe) { throw "llama-server.exe not found. Use the portable ZIP or run .\scripts\windows\setup_and_build.ps1 -Engine llamacpp first." }
         Write-Host "`n[SERVE] Starting llama-server on http://127.0.0.1:$Port/v1/completions" -ForegroundColor Green
         & $exe -m $ModelPath -ngl 99 -c $Context -t $Threads --flash-attn on -ctk q8_0 -ctv q8_0 --no-repack --port $Port --host 127.0.0.1
     } else {
         $exe = Find-Exe @(
+            (Join-Path $RepoRoot "bin\llama-completion.exe"),
             (Join-Path $bld "bin\llama-completion.exe"),
             (Join-Path $bld "bin\Release\llama-completion.exe")
         )
-        if (-not $exe) { throw "llama-completion.exe not found. Run .\scripts\windows\setup_and_build.ps1 -Engine llamacpp first." }
+        if (-not $exe) { throw "llama-completion.exe not found. Use the portable ZIP or run .\scripts\windows\setup_and_build.ps1 -Engine llamacpp first." }
         Write-Host "`n[CLI] Running llama-completion ($MaxTokens tokens)..." -ForegroundColor Green
         & $exe -m $ModelPath -ngl 99 -c $Context -t $Threads --flash-attn on -ctk q8_0 -ctv q8_0 --no-repack --no-conversation --simple-io -p $Prompt -n $MaxTokens --temp 0
     }

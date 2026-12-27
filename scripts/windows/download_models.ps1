@@ -40,24 +40,31 @@ print('[OK] Saved:', p)
     }
 }
 
-# Always fetch Inkling-2-Mini-Base tokenizer files for Mantissa serve/server.py
-Write-Host "`n--- Downloading Inkling-2-Mini-Base tokenizer files ---" -ForegroundColor Yellow
-foreach ($tf in @("tokenizer.json", "tokenizer_config.json", "special_tokens_map.json")) {
-    try {
-        Download-HfFile -Repo "thinkingmachines/Inkling-2-Mini-Base" -Filename $tf -OutDir $TokDir
-    } catch {
-        Write-Warning "Optional tokenizer file $tf skipped: $_"
-    }
-}
+$MantissaRoot = @(
+    (Join-Path $RepoRoot "mantissa"),
+    (Join-Path $RepoRoot "engines\mantissa")
+) | Where-Object { Test-Path (Join-Path $_ "tools\strata_tokenizer.py") } | Select-Object -First 1
 
+$downloadedGguf = ""
 if ($Variant -eq "balanced" -or $Variant -eq "both") {
     Write-Host "`n--- Downloading AD-IQ2_S (10.84 GiB, Recommended for RTX 3050 6GB + 16GB RAM) ---" -ForegroundColor Green
     Download-HfFile -Repo "AtomicChat/Inkling-2-Mini-Base-GGUF" -Filename "Inkling-2-Mini-Base-AD-IQ2_S.gguf" -OutDir $ModelsDir
+    $downloadedGguf = Join-Path $ModelsDir "Inkling-2-Mini-Base-AD-IQ2_S.gguf"
 }
 
 if ($Variant -eq "quality" -or $Variant -eq "both") {
     Write-Host "`n--- Downloading AD-IQ3_XXS (11.79 GiB, Near-Lossless Quality Profile) ---" -ForegroundColor Green
     Download-HfFile -Repo "AtomicChat/Inkling-2-Mini-Base-GGUF" -Filename "Inkling-2-Mini-Base-AD-IQ3_XXS.gguf" -OutDir $ModelsDir
+    if (-not $downloadedGguf) { $downloadedGguf = Join-Path $ModelsDir "Inkling-2-Mini-Base-AD-IQ3_XXS.gguf" }
+}
+
+if ($downloadedGguf -and $MantissaRoot -and (Test-Path $downloadedGguf)) {
+    Write-Host "`n--- Extracting Mantissa Inkling-2 tokenizer (vocab.json + merges.txt) ---" -ForegroundColor Yellow
+    $tokScript = Join-Path $MantissaRoot "tools\strata_tokenizer.py"
+    $tplPath = Join-Path $MantissaRoot "tools\ik2\chat_template.jinja"
+    $tokArgs = @($tokScript, "--gguf", $downloadedGguf, "--out", (Join-Path $MantissaRoot "ik2"), "--check")
+    if (Test-Path $tplPath) { $tokArgs += @("--chat-template", $tplPath) }
+    & $py @tokArgs
 }
 
 if ($Variant -eq "varloop") {

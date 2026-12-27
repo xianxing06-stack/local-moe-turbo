@@ -133,19 +133,14 @@ print('[OK] Model ready:', p)
 }
 
 $TokDir = Join-Path $MantissaDir "ik2\tokenizer"
-if (-not (Test-Path (Join-Path $TokDir "tokenizer.json"))) {
-    New-Item -ItemType Directory -Force -Path $TokDir | Out-Null
-    Write-Host "[DOWNLOAD] Fetching Inkling-2-Mini-Base tokenizer..." -ForegroundColor Cyan
-    $tokCode = @"
-from huggingface_hub import hf_hub_download
-for fn in ('tokenizer.json', 'tokenizer_config.json', 'special_tokens_map.json'):
-    try:
-        hf_hub_download(repo_id='thinkingmachines/Inkling-2-Mini-Base', filename=fn, local_dir=r'$TokDir')
-    except Exception as e:
-        if fn == 'tokenizer.json': raise
-"@
-    & $PyExe -c $tokCode
-    if ($LASTEXITCODE -ne 0) { throw "Tokenizer download failed." }
+if (-not (Test-Path (Join-Path $TokDir "vocab.json"))) {
+    Write-Host "[TOKENIZER] Extracting Mantissa Inkling-2 tokenizer from GGUF..." -ForegroundColor Cyan
+    $tokScript = Join-Path $MantissaDir "tools\strata_tokenizer.py"
+    $tplPath = Join-Path $MantissaDir "tools\ik2\chat_template.jinja"
+    $tokArgs = @($tokScript, "--gguf", $ModelPath, "--out", (Join-Path $MantissaDir "ik2"))
+    if (Test-Path $tplPath) { $tokArgs += @("--chat-template", $tplPath) }
+    & $PyExe @tokArgs
+    if ($LASTEXITCODE -ne 0) { throw "Tokenizer extraction failed." }
 }
 
 # 5. Apply calibrated IK2_* environment variables
@@ -165,6 +160,7 @@ if ($MmapHost) {
 
 $cacheGb = [string]$P.cache_gb
 $eos = [string]$P.eos_token_id
+$MantissaToolsDir = Join-Path $MantissaDir "tools"
 
 if ($Action -eq "server") {
     $runtimeCfg = Join-Path $Root "configs\.runtime_mantissa_$Profile.json"
@@ -182,20 +178,22 @@ if ($Action -eq "server") {
         tokenizer  = $TokDir
         model_name = "inkling-2-mini-base"
     }
-    $cfgObj | ConvertTo-Json -Depth 5 | Set-Content -Path $runtimeCfg -Encoding UTF8
+    $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText($runtimeCfg, ($cfgObj | ConvertTo-Json -Depth 5), $utf8NoBom)
 
+    $curlHint = '    curl.exe -s http://127.0.0.1:' + $Port + '/v1/completions -H "Content-Type: application/json" -d "{\"prompt\":\"The capital of France is\",\"max_tokens\":64}"'
     Write-Host "`n======================================================================" -ForegroundColor Green
     Write-Host "  Starting OpenAI /v1/completions Server on http://127.0.0.1:$Port/v1" -ForegroundColor Green
     Write-Host "  Profile : $Profile | Model: $(Split-Path $ModelPath -Leaf)" -ForegroundColor White
     Write-Host "  Test in another terminal:" -ForegroundColor Yellow
-    Write-Host "    curl http://127.0.0.1:$Port/v1/completions -H `"Content-Type: application/json`" -d `"{`\`"prompt`\`":`\`"The capital of France is`\`",`\`"max_tokens`\`":64}`"" -ForegroundColor Gray
+    Write-Host $curlHint -ForegroundColor Gray
     Write-Host "======================================================================`n" -ForegroundColor Green
 
     & $PyExe (Join-Path $MantissaDir "serve\server.py") --engine mantissa --config $runtimeCfg --host 127.0.0.1 --port $Port
 } elseif ($Action -eq "cli") {
     $userPrompt = Read-Host "`nEnter base-model prompt (Enter for default)"
     if (-not $userPrompt) { $userPrompt = "The capital of France is" }
-    $enc = & $PyExe -c "import sys; sys.path.insert(0, r'$MantissaDir'); from serve.server import load_tokenizer; t=load_tokenizer(r'$TokDir'); print(','.join(map(str, t.encode(sys.argv[1], parse_special=False))))" $userPrompt
+    $enc = & $PyExe -c "import sys; sys.path.insert(0, r'$MantissaToolsDir'); import strata_tokenizer as ST; t = ST.Tokenizer.from_dir(r'$TokDir'); print(','.join(map(str, t.encode(sys.argv[1], parse_special=False))))" $userPrompt
     if ($LASTEXITCODE -ne 0 -or -not $enc) { throw "Failed to tokenize prompt." }
     Write-Host "`n[CLI] Generating 128 tokens with $Profile..." -ForegroundColor Cyan
     & $MantissaExe --model $ModelPath --max-context $Context --chunk 512 --cache-gb $cacheGb --threads $Threads --eos $eos --tokens ($enc.Trim()) --gen 128

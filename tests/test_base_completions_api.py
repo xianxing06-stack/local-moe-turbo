@@ -3,6 +3,7 @@ IK2R DynamicLoopRouter binary format export, and RTX 3050 cache simulator."""
 from __future__ import annotations
 
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from pathlib import Path
 import pytest
 
 WORKSPACE = Path(__file__).resolve().parents[1]
-MANTISSA_ROOT = WORKSPACE / "engines" / "mantissa"
+MANTISSA_ROOT = Path(os.environ.get("MANTISSA_ROOT", str(WORKSPACE / "engines" / "mantissa")))
 sys.path.insert(0, str(MANTISSA_ROOT))
 
 from serve.frontend import ChatTemplate  # noqa: E402

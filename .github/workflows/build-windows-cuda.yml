@@ -21,9 +21,10 @@ env:
   CUDA_ARCH: "86"
 
 jobs:
-  build-windows-cuda86:
+  build-track-a:
+    name: Build Track A (mantissa-ik2-turbo CUDA sm_86)
     runs-on: windows-2022
-    timeout-minutes: 120
+    timeout-minutes: 45
     steps:
       - name: Checkout inkling2-base-rtx3050-turbo
         uses: actions/checkout@v4
@@ -33,34 +34,26 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install build tools (ninja, pytest, jinja2)
-        run: python -m pip install --quiet ninja pytest jinja2
+      - name: Install build tools (ninja)
+        run: python -m pip install --quiet ninja
 
-      - name: Clone & patch pinned Rccrd12/mantissa and ggml-org/llama.cpp
+      - name: Clone & patch pinned Rccrd12/mantissa
         shell: pwsh
         run: |
           $pins = Get-Content configs/upstream_pins.json -Raw | ConvertFrom-Json
           New-Item -ItemType Directory -Force -Path engines | Out-Null
-
-          Write-Host "Cloning mantissa @ $($pins.mantissa.commit)..."
           git clone --filter=blob:none --no-checkout $pins.mantissa.repo engines/mantissa
           git -C engines/mantissa checkout $pins.mantissa.commit
           git -C engines/mantissa apply --whitespace=nowarn ../../patches/mantissa_ik2_turbo.patch
           Write-Host "[OK] Applied mantissa_ik2_turbo.patch cleanly!"
 
-          Write-Host "Cloning llama.cpp @ $($pins.llamacpp.commit)..."
-          git clone --filter=blob:none --no-checkout $pins.llamacpp.repo engines/llama.cpp
-          git -C engines/llama.cpp checkout $pins.llamacpp.commit
-          git -C engines/llama.cpp apply --whitespace=nowarn ../../patches/llama_cpp_inkling_turbo.patch
-          Write-Host "[OK] Applied llama_cpp_inkling_turbo.patch cleanly!"
-
-      - name: Fetch NVIDIA CUDA ${{ env.CUDA_VERSION }} redistributable toolkit (no installer)
+      - name: Fetch NVIDIA CUDA ${{ env.CUDA_VERSION }} toolkit (no installer)
         shell: pwsh
         run: |
           python engines/mantissa/packaging/windows/fetch_cuda.py `
             --version "$env:CUDA_VERSION" `
             --dest "$env:RUNNER_TEMP\cuda" `
-            --components "cuda_nvcc,cuda_crt,libnvvm,cuda_cudart,cuda_cccl|cccl|libcccl|nvidia_cccl,libcublas,cuda_nvml_dev"
+            --components "cuda_nvcc,cuda_crt,libnvvm,cuda_cudart,cuda_cccl|cccl|libcccl|nvidia_cccl,libcublas"
 
       - name: Setup MSVC x64 Developer Environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -74,7 +67,6 @@ jobs:
           $env:CUDA_PATH = $cuda
           $env:PATH = "$cuda\bin;$cuda\bin\x64;$env:PATH"
           $nvcc = (Get-ChildItem -Recurse "$cuda\bin" -Filter nvcc.exe | Select-Object -First 1).FullName
-          Write-Host "Using nvcc: $nvcc"
           & $nvcc --version
 
           cmake -S engines/mantissa -B build-mantissa `
@@ -97,7 +89,74 @@ jobs:
           .\build-mantissa\ik2_cpu_test.exe bench 4
           if ($LASTEXITCODE -ne 0) { throw "ik2_cpu_test.exe failed" }
 
-      - name: Configure & Build Track B (llama.cpp-inkling-turbo CUDA sm_86 + AVX-VNNI)
+      - name: Upload Track A binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: track-a-win64-sm86
+          path: |
+            build-mantissa/mantissa-ik2.exe
+            build-mantissa/ik2_cpu_test.exe
+            build-mantissa/ik2_turbo_test.exe
+          retention-days: 3
+
+  build-track-b:
+    name: Build Track B (llama.cpp-inkling-turbo CUDA sm_86)
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - name: Checkout inkling2-base-rtx3050-turbo
+        uses: actions/checkout@v4
+
+      - name: Cache built Track B binaries (keyed on pins + patch + CUDA)
+        id: cache-llama
+        uses: actions/cache@v4
+        with:
+          path: build-llama/bin
+          key: llama-win64-cuda${{ env.CUDA_VERSION }}-sm${{ env.CUDA_ARCH }}-real-${{ hashFiles('configs/upstream_pins.json', 'patches/llama_cpp_inkling_turbo.patch') }}
+
+      - name: Setup Python 3.12
+        if: steps.cache-llama.outputs.cache-hit != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools (ninja)
+        if: steps.cache-llama.outputs.cache-hit != 'true'
+        run: python -m pip install --quiet ninja
+
+      - name: Clone & patch pinned ggml-org/llama.cpp + mantissa fetch_cuda helper
+        if: steps.cache-llama.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $pins = Get-Content configs/upstream_pins.json -Raw | ConvertFrom-Json
+          New-Item -ItemType Directory -Force -Path engines | Out-Null
+
+          git clone --filter=blob:none --no-checkout --sparse $pins.mantissa.repo engines/mantissa
+          git -C engines/mantissa sparse-checkout set packaging/windows
+          git -C engines/mantissa checkout $pins.mantissa.commit
+
+          git clone --filter=blob:none --no-checkout $pins.llamacpp.repo engines/llama.cpp
+          git -C engines/llama.cpp checkout $pins.llamacpp.commit
+          git -C engines/llama.cpp apply --whitespace=nowarn ../../patches/llama_cpp_inkling_turbo.patch
+          Write-Host "[OK] Applied llama_cpp_inkling_turbo.patch cleanly!"
+
+      - name: Fetch NVIDIA CUDA ${{ env.CUDA_VERSION }} toolkit (+ NVML)
+        if: steps.cache-llama.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python engines/mantissa/packaging/windows/fetch_cuda.py `
+            --version "$env:CUDA_VERSION" `
+            --dest "$env:RUNNER_TEMP\cuda" `
+            --components "cuda_nvcc,cuda_crt,libnvvm,cuda_cudart,cuda_cccl|cccl|libcccl|nvidia_cccl,libcublas,cuda_nvml_dev"
+
+      - name: Setup MSVC x64 Developer Environment
+        if: steps.cache-llama.outputs.cache-hit != 'true'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure & Build Track B (llama.cpp-inkling-turbo CUDA sm_86-real + AVX-VNNI)
+        if: steps.cache-llama.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $cuda = "$env:RUNNER_TEMP\cuda"
@@ -114,13 +173,71 @@ jobs:
             -DGGML_FMA=ON `
             -DGGML_F16C=ON `
             -DGGML_CUDA_FA_ALL_QUANTS=OFF `
+            -DGGML_CUDA_COMPRESSION_MODE=speed `
             "-DCMAKE_CUDA_COMPILER=$nvcc" `
             "-DCUDAToolkit_ROOT=$cuda" `
-            "-DCMAKE_CUDA_ARCHITECTURES=$env:CUDA_ARCH" `
+            "-DCMAKE_CUDA_ARCHITECTURES=$env:CUDA_ARCH-real" `
             -DLLAMA_BUILD_TESTS=OFF `
             -DBUILD_SHARED_LIBS=ON
 
           cmake --build build-llama -j 4 --target llama-server llama-completion llama-quantize llama-bench
+
+      - name: Verify Track B outputs
+        shell: pwsh
+        run: |
+          Get-ChildItem build-llama/bin | Format-Table Name, Length -AutoSize
+          foreach ($f in @("llama-server.exe", "llama-completion.exe", "llama-quantize.exe", "llama-bench.exe", "llama.dll", "ggml-cuda.dll")) {
+            if (-not (Test-Path "build-llama/bin/$f")) { throw "Missing Track B output: $f" }
+          }
+
+      - name: Upload Track B binaries & DLLs
+        uses: actions/upload-artifact@v4
+        with:
+          name: track-b-win64-sm86
+          path: |
+            build-llama/bin/*.exe
+            build-llama/bin/*.dll
+          retention-days: 3
+
+  package-and-release:
+    name: Package Portable ZIP, Smoke Test & Publish Release
+    needs: [build-track-a, build-track-b]
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - name: Checkout inkling2-base-rtx3050-turbo
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test tools (pytest, jinja2, regex)
+        run: python -m pip install --quiet pytest jinja2 regex
+
+      - name: Clone & patch pinned Rccrd12/mantissa (for serve/, tools/, docs/, fetch_cuda.py)
+        shell: pwsh
+        run: |
+          $pins = Get-Content configs/upstream_pins.json -Raw | ConvertFrom-Json
+          New-Item -ItemType Directory -Force -Path engines | Out-Null
+          git clone --filter=blob:none --no-checkout $pins.mantissa.repo engines/mantissa
+          git -C engines/mantissa checkout $pins.mantissa.commit
+          git -C engines/mantissa apply --whitespace=nowarn ../../patches/mantissa_ik2_turbo.patch
+
+      - name: Download Track A & Track B compiled binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: track-*-win64-sm86
+          path: staged-bins
+
+      - name: Fetch NVIDIA CUDA ${{ env.CUDA_VERSION }} runtime DLLs (cudart + cublas)
+        shell: pwsh
+        run: |
+          python engines/mantissa/packaging/windows/fetch_cuda.py `
+            --version "$env:CUDA_VERSION" `
+            --dest "$env:RUNNER_TEMP\cuda" `
+            --components "cuda_cudart,libcublas"
 
       - name: Package self-contained portable Windows ZIP (zero external deps)
         shell: pwsh
@@ -128,18 +245,31 @@ jobs:
           python tools/package_portable_windows.py `
             --repo . `
             --mantissa-src engines/mantissa `
-            --mantissa-build build-mantissa `
-            --llama-build build-llama `
+            --mantissa-build staged-bins/track-a-win64-sm86 `
+            --llama-build staged-bins/track-b-win64-sm86 `
             --cuda "$env:RUNNER_TEMP\cuda" `
             --version "$env:RELEASE_TAG" `
             --out dist
 
-      - name: Smoke test portable ZIP binaries, DLL loading, bundled Python & /v1/completions API
+      - name: Smoke test ALL packaged binaries, DLLs, PowerShell scripts, bundled Python & /v1/completions API
         shell: pwsh
         run: |
           $d = "dist\inkling2-base-rtx3050-win64-cuda128-sm86-$env:RELEASE_TAG"
+
+          # 1. Verify EVERY PowerShell script parses with zero syntax errors
+          foreach ($ps in Get-ChildItem "$d\scripts\windows\*.ps1") {
+            $tokens = $null
+            $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($ps.FullName, [ref]$tokens, [ref]$errs)
+            if ($errs.Count -gt 0) {
+              throw "PowerShell syntax error in $($ps.Name): $($errs | Out-String)"
+            }
+            Write-Host "[OK] PowerShell AST valid: $($ps.Name)"
+          }
+
+          # 2. Verify Track A binaries & CUDA DLL loading
           $out = & "$d\bin\mantissa-ik2.exe" --help 2>&1 | Out-String
-          Write-Host "mantissa-ik2.exe output: $out"
+          Write-Host "mantissa-ik2.exe output: $($out.Trim())"
           if ($out -notmatch "unknown argument") {
             throw "mantissa-ik2.exe failed to load (missing DLL?)"
           }
@@ -148,14 +278,45 @@ jobs:
           & "$d\bin\ik2_turbo_test.exe"
           if ($LASTEXITCODE -ne 0) { throw "Packaged ik2_turbo_test.exe failed" }
 
-          & "$d\bin\llama-quantize.exe" --help | Select-Object -First 5
-          if ($LASTEXITCODE -ne 0) { throw "Packaged llama-quantize.exe failed" }
+          & "$d\bin\ik2_cpu_test.exe" bench 2
+          if ($LASTEXITCODE -ne 0) { throw "Packaged ik2_cpu_test.exe failed" }
 
-          & "$d\python\python.exe" -c "import numpy, jinja2, regex, yaml, PIL, psutil, jsonschema, huggingface_hub; import serve.server as s; assert hasattr(s, 'openai_completion_chunks'); print('PORTABLE PYTHON + /v1/completions OK')"
-          if ($LASTEXITCODE -ne 0) { throw "Portable Python smoke test failed" }
+          # 3. Verify EVERY Track B binary & shared DLL loading
+          foreach ($pair in @(
+            @("llama-quantize.exe", "--help"),
+            @("llama-server.exe", "--version"),
+            @("llama-completion.exe", "--version"),
+            @("llama-bench.exe", "--help")
+          )) {
+            $exePath = Join-Path "$d\bin" $pair[0]
+            $res = & $exePath $pair[1] 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host $res
+              throw "Packaged $($pair[0]) failed with exit code $LASTEXITCODE"
+            }
+            Write-Host "[OK] $($pair[0]) $($pair[1]) loaded cleanly"
+          }
 
-          # Run full /v1/completions HTTP test suite on Windows
-          $env:PYTHONPATH = "$PWD\engines\mantissa"
+          # 4. Verify bundled embeddable Python + Mantissa server + extracted ik2 tokenizer round-trip
+          $tokCheckLines = @(
+            "import sys, numpy, jinja2, regex, yaml, PIL, psutil, jsonschema, huggingface_hub",
+            "import serve.server as s",
+            "import strata_tokenizer as ST",
+            "assert hasattr(s, 'openai_completion_chunks'), 'missing /v1/completions'",
+            "t = ST.Tokenizer.from_dir(sys.argv[1])",
+            "for txt in ('The capital of France is', 'こんにちは、Inkling 2 Mini Base!', 'def fib(n): return n if n < 2 else fib(n-1)+fib(n-2)'):",
+            "    ids = t.encode(txt, parse_special=False)",
+            "    assert t.decode(ids) == txt, f'round-trip mismatch for {txt!r}'",
+            "print(f'PORTABLE PYTHON + /v1/completions + INKLING2 TOKENIZER ({len(t.tokens)} tokens) OK')"
+          )
+          $tokCheckPy = "$env:RUNNER_TEMP\smoke_check.py"
+          [System.IO.File]::WriteAllText($tokCheckPy, ($tokCheckLines -join "`n"), (New-Object System.Text.UTF8Encoding $false))
+          & "$d\python\python.exe" $tokCheckPy "$d\mantissa\ik2\tokenizer"
+          if ($LASTEXITCODE -ne 0) { throw "Portable Python + tokenizer smoke test failed" }
+
+          # 5. Run full /v1/completions HTTP test suite against the PACKAGED mantissa directory
+          $env:MANTISSA_ROOT = (Resolve-Path "$d\mantissa").Path
+          $env:PYTHONPATH = $env:MANTISSA_ROOT
           pytest -v tests/test_base_completions_api.py -k "not test_ik2r_binary_layout_matches_cpp_loader"
           if ($LASTEXITCODE -ne 0) { throw "Windows pytest /v1/completions failed" }
 
@@ -183,10 +344,16 @@ jobs:
             "Visual Studio / CUDA Toolkit / Python の手動インストール不要！",
             "NVIDIA GeForce ドライバ (528+) だけでそのまま動作します。",
             "",
+            "## 含まれるもの (全バイナリ & トークナイザー検証済み)",
+            "- **Track A**: `mantissa-ik2.exe` (CUDA 12.8 sm_86 + Ampere IQ/Q2_0 MMA + AVX2/AVX-VNNI + CA-TopK + Loop-Core Cache), `ik2_cpu_test.exe`, `ik2_turbo_test.exe`",
+            "- **Track B**: `llama-server.exe`, `llama-completion.exe`, `llama-quantize.exe`, `llama-bench.exe` + 全 DLL (`ggml-cuda.dll`, `llama.dll`, `llama-*.dll`, `mtmd.dll`)",
+            "- **ランタイム同梱**: CUDA 12.8 DLL (`cublas64_12.dll`, `cublasLt64_12.dll`, `cudart64_12.dll`), MSVC ランタイム DLL, Embeddable Python 3.12.10 + 依存パッケージ, 抽出済み Inkling-2 Mantissa トークナイザー (`vocab.json` + `merges.txt`)",
+            "- **1 クリック起動**: `RUN_ME_WINDOWS.bat` (自動モデルダウンロード + OpenAI `/v1/completions` サーバー + 実機ベンチマーク)",
+            "",
             "## 使い方 (3 ステップ)",
             "1. 下の **inkling2-base-rtx3050-win64-cuda128-sm86.zip** をダウンロードして展開",
             "2. 展開フォルダ内の **RUN_ME_WINDOWS.bat** をダブルクリック",
-            "3. 初回のみ AD-IQ2_S モデル (10.84 GiB) を自動ダウンロードし、すぐ OpenAI 互換 /v1/completions サーバーが起動します！"
+            "3. 初回のみ `Inkling-2-Mini-Base-AD-IQ2_S.gguf` (10.84 GiB) を自動ダウンロードし、そのまま `http://127.0.0.1:8080/v1/completions` が起動します！"
           ) -join "`n"
           $notesFile = "$env:RUNNER_TEMP\release_notes.md"
           Set-Content -Path $notesFile -Value $notes -Encoding UTF8

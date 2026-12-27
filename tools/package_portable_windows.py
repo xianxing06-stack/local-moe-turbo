@@ -67,7 +67,7 @@ def install_embeddable_python(dest: Path) -> None:
     if not pth:
         sys.exit("ERROR: python*._pth not found in embeddable zip")
     lines = [ln for ln in pth.read_text(encoding="utf-8").splitlines() if ln.strip() and ln.strip() != "#import site"]
-    lines += ["Lib\\site-packages", "..\\mantissa", "..", "import site"]
+    lines += ["Lib\\site-packages", "..\\mantissa", "..\\mantissa\\tools", "..", "import site"]
     pth.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
     site = dest / "Lib" / "site-packages"
     site.mkdir(parents=True, exist_ok=True)
@@ -81,19 +81,53 @@ def install_embeddable_python(dest: Path) -> None:
     ])
 
 
-def download_tokenizer(tok_dir: Path) -> None:
-    tok_dir.mkdir(parents=True, exist_ok=True)
-    base = "https://huggingface.co/thinkingmachines/Inkling-2-Mini-Base/resolve/main/"
-    for fn in ("tokenizer.json", "tokenizer_config.json", "special_tokens_map.json"):
-        url = base + fn
-        print(f"[TOK] Fetching {fn} ...", flush=True)
-        try:
-            with urllib.request.urlopen(url, timeout=120) as r, open(tok_dir / fn, "wb") as f:
-                shutil.copyfileobj(r, f, 1 << 20)
-        except Exception as e:
-            if fn == "tokenizer.json":
-                raise
-            print(f"  (optional {fn} skipped: {e})", flush=True)
+def copy_msvc_runtime_dlls(py_dir: Path, bin_dir: Path) -> None:
+    import os
+    search_dirs = [py_dir]
+    redist = os.environ.get("VCToolsRedistDir")
+    if redist:
+        search_dirs.append(Path(redist) / "x64")
+    sys32 = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32"
+    if sys32.exists():
+        search_dirs.append(sys32)
+    for dll in ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll"):
+        if (bin_dir / dll).exists():
+            continue
+        for root in search_dirs:
+            if not root.exists():
+                continue
+            hit = find_first(root, [dll])
+            if hit:
+                shutil.copy2(hit, bin_dir / dll)
+                print(f"  + bin/{dll} ({(bin_dir / dll).stat().st_size / 1024:.0f} KiB)", flush=True)
+                break
+
+
+def extract_mantissa_tokenizer(py_exe: Path, m_dst: Path, tmp_dir: Path) -> None:
+    """Fetch only the first 16 MiB (GGUF metadata header) of Inkling-2-Mini-Base-AD-IQ2_S.gguf
+    and extract Mantissa's verified vocab.json / merges.txt / token_type.json / tokenizer.json."""
+    gguf_url = "https://huggingface.co/AtomicChat/Inkling-2-Mini-Base-GGUF/resolve/main/Inkling-2-Mini-Base-AD-IQ2_S.gguf"
+    hdr_bytes = 16 * 1024 * 1024
+    hdr_path = tmp_dir / "ik2_header.gguf"
+    print(f"[TOK] Fetching first 16 MiB GGUF header from {gguf_url} ...", flush=True)
+    req = urllib.request.Request(gguf_url, headers={"Range": f"bytes=0-{hdr_bytes - 1}", "User-Agent": "inkling2-packager/1.0"})
+    with urllib.request.urlopen(req, timeout=180) as r, open(hdr_path, "wb") as f:
+        remaining = hdr_bytes
+        while remaining > 0:
+            chunk = r.read(min(1 << 20, remaining))
+            if not chunk:
+                break
+            f.write(chunk)
+            remaining -= len(chunk)
+    print(f"[TOK] Header saved ({hdr_path.stat().st_size / (1024 * 1024):.1f} MiB); running strata_tokenizer.py ...", flush=True)
+    ik2_dir = m_dst / "ik2"
+    ik2_dir.mkdir(parents=True, exist_ok=True)
+    tpl = m_dst / "tools" / "ik2" / "chat_template.jinja"
+    cmd = [str(py_exe), str(m_dst / "tools" / "strata_tokenizer.py"), "--gguf", str(hdr_path), "--out", str(ik2_dir), "--check"]
+    if tpl.exists():
+        cmd += ["--chat-template", str(tpl)]
+    subprocess.check_call(cmd)
+    hdr_path.unlink(missing_ok=True)
 
 
 def main() -> int:
@@ -125,13 +159,13 @@ def main() -> int:
     for exe in ("mantissa-ik2.exe", "ik2_cpu_test.exe", "ik2_turbo_test.exe"):
         copy_if_found(m_bld, exe, bin_dir, required=(exe == "mantissa-ik2.exe"))
     for exe in ("llama-server.exe", "llama-completion.exe", "llama-quantize.exe", "llama-bench.exe"):
-        copy_if_found(l_bld, exe, bin_dir, required=False)
-    for dll_pat in ("llama.dll", "ggml*.dll"):
-        copy_if_found(l_bld, dll_pat, bin_dir, required=False)
+        copy_if_found(l_bld, exe, bin_dir, required=True)
+    # Copy EVERY llama.cpp / ggml / mtmd DLL (llama-common.dll, llama-*-impl.dll, mtmd.dll, ggml*.dll, llama.dll)
+    copy_if_found(l_bld, "*.dll", bin_dir, required=True)
     for dll_pat in ("cublas64_*.dll", "cublasLt64_*.dll", "cudart64_*.dll"):
         copy_if_found(cuda, dll_pat, bin_dir, required=("cublas" in dll_pat))
 
-    print("[PACK] Copying patched Mantissa server + tokenizer...", flush=True)
+    print("[PACK] Copying patched Mantissa server + tools...", flush=True)
     m_dst = dist / "mantissa"
     shutil.copytree(m_src / "serve", m_dst / "serve", ignore=SKIP)
     shutil.copytree(m_src / "tools", m_dst / "tools", ignore=SKIP)
@@ -139,7 +173,6 @@ def main() -> int:
         if (m_src / f).exists():
             shutil.copy2(m_src / f, m_dst / f)
     shutil.copytree(m_src / "docs" / "inkling2-mini", m_dst / "docs" / "inkling2-mini")
-    download_tokenizer(m_dst / "ik2" / "tokenizer")
 
     print("[PACK] Copying configs, scripts, tools, docs, and 1-click launcher...", flush=True)
     shutil.copytree(repo / "configs", dist / "configs")
@@ -158,6 +191,8 @@ def main() -> int:
     (dist / "RUN_ME_WINDOWS.bat").write_bytes(bat_text.replace("\r\n", "\n").replace("\n", "\r\n").encode("ascii"))
 
     install_embeddable_python(dist / "python")
+    copy_msvc_runtime_dlls(dist / "python", bin_dir)
+    extract_mantissa_tokenizer(dist / "python" / "python.exe", m_dst, out)
 
     zpath = out / "inkling2-base-rtx3050-win64-cuda128-sm86.zip"
     print(f"[ZIP] Creating {zpath} ...", flush=True)

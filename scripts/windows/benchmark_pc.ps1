@@ -21,13 +21,15 @@ $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $ProfilesJson = Get-Content (Join-Path $RepoRoot "configs\profiles.json") -Raw | ConvertFrom-Json
 $MantissaRoot = Join-Path $RepoRoot "engines\mantissa"
 $Exe = @(
+    (Join-Path $RepoRoot "bin\mantissa-ik2.exe"),
     (Join-Path $MantissaRoot "build\mantissa-ik2.exe"),
     (Join-Path $MantissaRoot "build\Release\mantissa-ik2.exe")
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 
 if (-not $Exe) {
-    throw "mantissa-ik2.exe not found. Build first with .\scripts\windows\setup_and_build.ps1 -Engine mantissa"
+    throw "mantissa-ik2.exe not found. Use the portable ZIP or build with .\scripts\windows\setup_and_build.ps1 -Engine mantissa"
 }
+$env:PATH = "$(Split-Path $Exe -Parent);$env:PATH"
 
 $PromptTokens = "791,6864,315,9822,374,12366,13,578,6864,315,279,3723,4273,374,6661,11,423,11524,13,578,6864,315,279,3723,12126,374"
 $Results = @()
