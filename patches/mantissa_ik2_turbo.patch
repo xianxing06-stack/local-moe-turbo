@@ -3820,10 +3820,10 @@ index 6d9bc82..8ea1c31 100644
  }
 diff --git a/tests/ik2_turbo_test.cpp b/tests/ik2_turbo_test.cpp
 new file mode 100644
-index 0000000..4203b29
+index 0000000..89c839c
 --- /dev/null
 +++ b/tests/ik2_turbo_test.cpp
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,171 @@
 +// tests/ik2_turbo_test.cpp - Unit tests for mantissa-ik2-turbo host-side algorithms:
 +//   1. CA-TopK hit preservation, miss pruning, and exact routing-weight renormalization
 +//   2. Loop-Core 3x VRAM cache eviction priority policy
@@ -3834,6 +3834,7 @@ index 0000000..4203b29
 +#include <cmath>
 +#include <cstdio>
 +#include <cstring>
++#include <filesystem>
 +#include <fstream>
 +#include <string>
 +#include <vector>
@@ -3945,7 +3946,7 @@ index 0000000..4203b29
 +
 +    // 4. DynamicLoopRouter binary (IK2R) + convergence gate tests
 +    {
-+        const std::string rpath = "/tmp/test_ik2_loop_router.bin";
++        const std::string rpath = (std::filesystem::temp_directory_path() / "test_ik2_loop_router.bin").string();
 +        write_test_router_bin(rpath, 16, 8, -5.0f, +5.0f);  // low P1 exit prob, high P2 exit prob
 +        DynamicLoopConfig cfg;
 +        check(cfg.router.load(rpath), "DynamicLoopRouter loads IK2R binary format");
