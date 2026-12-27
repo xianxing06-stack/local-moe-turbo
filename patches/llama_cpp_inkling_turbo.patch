@@ -1,0 +1,680 @@
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+index 21967fd..c854366 100644
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -6,6 +6,7 @@
+ #include "llama-batch.h"
+ #include "llama-cparams.h"
+ #include "llama-sampler.h"
++#include "models/inkling2_turbo.h"
+ 
+ #include "llama-kv-cache.h"
+ #include "llama-kv-cache-iswa.h"
+@@ -2601,6 +2602,12 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+         cb(weights, "ffn_moe_weights_scaled", il);
+     }
+ 
++    if ((arch == LLM_ARCH_INKLING2_LOOP || arch == LLM_ARCH_INKLING2) && inkling2_turbo::get_config().post_router_enabled()) {
++        weights = ggml_map_custom2_inplace(ctx0, weights, selected_experts,
++                inkling2_turbo::post_router_custom_op, 1, (void *) (intptr_t) il);
++        cb(weights, "ffn_moe_weights_turbo", il);
++    }
++
+     //call early so that topk-moe can be used
+     ggml_build_forward_expand(gf, weights);
+ 
+@@ -2829,7 +2836,7 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+     // Use per-layer n_expert_used to bound the graph even during warmup (avoids
+     // the large-add-nodes issue for uniform arches; for Puzzle the per-layer
+     // value is correct). ref: https://github.com/ggml-org/llama.cpp/pull/14753
+-    const uint32_t n_expert_used_il = hparams.n_expert_used(il);
++    const uint32_t n_expert_used_il = std::min<uint32_t>((uint32_t) n_expert_used, hparams.n_expert_used(il));
+     for (uint32_t i = 0; i < n_expert_used_il; ++i) {
+         cur_experts[i] = ggml_view_2d(ctx0, experts, n_embd, n_tokens, experts->nb[2], i*experts->nb[1]);
+ 
+diff --git a/src/llama-moe-cache.cpp b/src/llama-moe-cache.cpp
+index 20d6ce0..68d110b 100644
+--- a/src/llama-moe-cache.cpp
++++ b/src/llama-moe-cache.cpp
+@@ -73,9 +73,10 @@ struct moe_cache_lru {
+     std::vector<int8_t>  list_of; // [n_slots] class list of the slot
+     int32_t n_filled = 0;         // slots that hold an expert
+ 
+-    std::vector<float>   crf;      // [n_layer*n_expert]
+-    std::vector<int64_t> last_use; // [n_layer*n_expert] layer clock at the last use, -1 if not used
+-    std::vector<int64_t> clock;    // [n_layer] tokens seen by the layer (as added by plan() for each ubatch)
++    std::vector<float>   crf;         // [n_layer*n_expert]
++    std::vector<int64_t> last_use;    // [n_layer*n_expert] layer clock at the last use, -1 if not used
++    std::vector<int64_t> clock;       // [n_layer] tokens seen by the layer (as added by plan() for each ubatch)
++    std::vector<float>   layer_boost; // [n_layer] eviction-resistance weight (looped core layers get >1.0)
+ 
+     std::vector<uint32_t> seen; // [n_expert] seen[e] == seen_gen if expert e is selected by the current plan()
+     uint32_t seen_gen = 0;
+@@ -90,6 +91,7 @@ struct moe_cache_lru {
+         crf.assign((size_t) n_layer*n_expert, 0.0f);
+         last_use.assign((size_t) n_layer*n_expert, -1);
+         clock.assign(n_layer, 0);
++        layer_boost.assign(n_layer, 1.0f);
+         seen.assign(n_expert, 0);
+         reset_slots(n_slots);
+     }
+@@ -226,8 +228,10 @@ struct moe_cache_lru {
+             if (key < 0) {
+                 return s; // unused slot
+             }
+-            const int64_t age   = clock[key_layer(key)] - last_use[key];
+-            const double  score = std::ldexp((double) age, -c); // age/2^class
++            const int32_t v_il  = key_layer(key);
++            const int64_t age   = clock[v_il] - last_use[key];
++            const double  boost = (v_il >= 0 && v_il < (int32_t) layer_boost.size()) ? (double) layer_boost[v_il] : 1.0;
++            const double  score = std::ldexp((double) age, -c) / std::max(1.0, boost); // age / (2^class * loop_boost)
+             if (score > res_score) {
+                 res       = s;
+                 res_score = score;
+@@ -1553,8 +1557,12 @@ struct llama_moe_cache::impl {
+ 
+         // Alias virtual loop layers to their canonical physical layer's slot maps
+         // (also with no_alloc, so --fit measures looped layers as cached)
++        std::vector<int32_t> phys_visits(layers.size(), 0);
+         for (size_t il = 0; il < layers.size(); ++il) {
+             const int32_t pil = layers[il].phys_il;
++            if (pil >= 0 && pil < (int32_t) layers.size()) {
++                phys_visits[pil]++;
++            }
+             if (pil >= 0 && pil != (int32_t) il && layers[pil].ig >= 0) {
+                 layers[il].ig            = layers[pil].ig;
+                 layers[il].slot_map      = layers[pil].slot_map;
+@@ -1562,6 +1570,18 @@ struct llama_moe_cache::impl {
+                 layers[il].cpu_map       = layers[pil].cpu_map;
+             }
+         }
++        {
++            const char * boost_env = std::getenv("INKLING_LOOP_CACHE_BOOST");
++            const float boost_mult = (boost_env && boost_env[0]) ? std::max(1.0f, (float) std::atof(boost_env)) : 3.0f;
++            for (group & g : groups) {
++                for (int32_t il : g.layers) {
++                    if (il >= 0 && il < (int32_t) phys_visits.size() && phys_visits[il] > 1 && il < (int32_t) g.lru.layer_boost.size()) {
++                        // Compensates for the N-times faster clock increment AND N-times higher reuse value of looped core layers
++                        g.lru.layer_boost[il] = (float) phys_visits[il] * boost_mult;
++                    }
++                }
++            }
++        }
+ 
+         if (!no_alloc) {
+             const auto mappings = model.get_mappings();
+diff --git a/src/models/inkling2-loop.cpp b/src/models/inkling2-loop.cpp
+index bfcac25..446ec56 100644
+--- a/src/models/inkling2-loop.cpp
++++ b/src/models/inkling2-loop.cpp
+@@ -1,4 +1,5 @@
+ #include "models.h"
++#include "inkling2_turbo.h"
+ 
+ int llama_model_inkling2_loop::layer_phys(int il) const {
+     return il < n_phys ? il : core_start + (il - n_phys) % (core_end - core_start);
+@@ -13,10 +14,33 @@ void llama_model_inkling2_loop::load_arch_hparams(llama_model_loader & ml) {
+     ml.get_key(LLM_KV_LOOP_GATE_RANK, gate_rank);
+     ml.get_key(LLM_KV_LOOP_VARYING,   varying, false);
+ 
++    const auto & turbo_cfg = inkling2_turbo::get_config();
++    if (turbo_cfg.loop_passes >= 1 && turbo_cfg.loop_passes <= 10) {
++        n_passes = (uint32_t) turbo_cfg.loop_passes;
++    }
++
+     n_phys = hparams.n_layer();
++
++    // Apply optional static / layer-aware Top-K overrides across physical layers
++    for (int il = 0; il < n_phys; ++il) {
++        const bool is_core = (uint32_t) il >= core_start && (uint32_t) il < core_end;
++        int k_new = 0;
++        if (is_core && turbo_cfg.topk_core > 0) {
++            k_new = turbo_cfg.topk_core;
++        } else if (!is_core && turbo_cfg.topk_outer > 0) {
++            k_new = turbo_cfg.topk_outer;
++        } else if (turbo_cfg.topk_override > 0) {
++            k_new = turbo_cfg.topk_override;
++        }
++        if (k_new > 0) {
++            hparams.n_expert_used_arr[il] = (uint32_t) std::min<int>(k_new, (int) hparams.n_expert);
++        }
++    }
++
+     const uint32_t block = hparams.attn_res_block_size;
+-    // a fixed loop needs at least 2 passes, a variable loop at least 1
+-    if (n_passes < (varying ? 1u : 2u) || !gate_rank || !core_start || core_start >= core_end || core_end > (uint32_t) n_phys ||
++    // a fixed loop normally needs at least 2 passes, unless explicitly overridden via INKLING_LOOP_PASSES
++    const uint32_t min_passes = (varying || turbo_cfg.loop_passes >= 1) ? 1u : 2u;
++    if (n_passes < min_passes || !gate_rank || !core_start || core_start >= core_end || core_end > (uint32_t) n_phys ||
+         core_start % block || core_end % block || hparams.n_layer_nextn) {
+         throw std::runtime_error(format("inkling2_loop: invalid loop core [%u, %u) with block size %u, %u passes or gate rank %u for %d layers",
+                 core_start, core_end, block, n_passes, gate_rank, n_phys));
+@@ -75,6 +99,7 @@ std::unique_ptr<llm_graph_context> llama_model_inkling2_loop::build_arch_graph(c
+ 
+ llama_model_inkling2_loop::graph::graph(const llm_graph_params & params) : llama_model_inkling2::graph(params, no_build{}) {
+     const auto & m = static_cast<const llama_model_inkling2_loop &>(model);
++    const auto & turbo_cfg = inkling2_turbo::get_config();
+     const int start = m.core_start;
+     const int end   = m.core_end;
+ 
+@@ -92,6 +117,7 @@ llama_model_inkling2_loop::graph::graph(const llm_graph_params & params) : llama
+     // every pass starts from the prelude output
+     auto * prelude = cur;
+     const auto prelude_blocks = blocks;
++    ggml_tensor * pass_out[3] = { nullptr, nullptr, nullptr };
+     for (uint32_t pass = 0; pass < m.n_passes; ++pass) {
+         // the bank of the previous pass: its blocks after the first core block, and its output
+         std::vector<ggml_tensor *> bank;
+@@ -112,6 +138,15 @@ llama_model_inkling2_loop::graph::graph(const llm_graph_params & params) : llama
+             const auto & loop = m.loop_layers[ip - start];
+             cur = build_layer(il, ip, cur, blocks, mix(bank, bank_out, loop.msg_query, il), &loop);
+         }
++        if (pass < 3) {
++            pass_out[pass] = cur;
++        }
++    }
++
++    // Optional convergence tracer / dynamic Pass-2 early-exit hook (zero overhead when disabled)
++    if (m.n_passes >= 3 && turbo_cfg.loop_hook_enabled() && pass_out[0] && pass_out[1]) {
++        cur = ggml_map_custom3_inplace(ctx0, cur, pass_out[0], pass_out[1],
++                inkling2_turbo::loop_exit_custom_op, 1, nullptr);
+     }
+ 
+     for (int il = end; il < m.n_phys; ++il) {
+diff --git a/src/models/inkling2_turbo.h b/src/models/inkling2_turbo.h
+new file mode 100644
+index 0000000..9bbbf40
+--- /dev/null
++++ b/src/models/inkling2_turbo.h
+@@ -0,0 +1,491 @@
++#pragma once
++
++// inkling2_turbo.h — Runtime adaptive routing, cache-aware Top-K (CA-TopK),
++// dynamic loop-exit telemetry/override, and routing trace dumper for Inkling 2 Mini Base.
++// Zero-overhead when environment variables are unset.
++
++#include "ggml.h"
++
++#include <algorithm>
++#include <array>
++#include <atomic>
++#include <cmath>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <string>
++#include <vector>
++
++namespace inkling2_turbo {
++
++struct Config {
++    int   topk_override   = 0;     // INKLING_TOPK: static global top-k (1..8, 0=default)
++    int   topk_core       = 0;     // INKLING_TOPK_CORE: top-k for looped core [6,18)
++    int   topk_outer      = 0;     // INKLING_TOPK_OUTER: top-k for outer layers [0,6) & [18,24)
++    int   topk_min        = 4;     // INKLING_TOPK_MIN: minimum kept experts under adaptive/CA pruning
++    float topk_mass       = 0.0f;  // INKLING_TOPK_MASS: cumulative normalized mass cutoff (e.g. 0.90)
++    float topk_ratio      = 0.0f;  // INKLING_TOPK_RATIO: drop w_j < ratio * w_max for rank >= topk_min
++    int   ca_sim_slots    = 0;     // INKLING_CA_SIM_SLOTS: simulated VRAM expert cache slots (e.g. 880 for RTX 3050 6GB)
++    float miss_floor      = 0.0f;  // INKLING_MISS_FLOOR: drop VRAM-miss expert j >= min_k if share < miss_floor
++    float loop_boost      = 3.0f;  // INKLING_LOOP_CACHE_BOOST: eviction resistance multiplier for looped core [6,18)
++    int   loop_passes     = 0;     // INKLING_LOOP_PASSES: override loop pass count (1..5, 0=model default)
++    float loop_exit_cos   = 0.0f;  // INKLING_LOOP_EXIT_COS: pass-2 early-exit cosine similarity threshold (e.g. 0.985)
++    float loop_exit_delta = 0.0f;  // INKLING_LOOP_EXIT_DELTA: pass-2 early-exit relative L2 delta threshold (e.g. 0.15)
++    std::string trace_path;        // INKLING_TRACE_PATH: binary routing trace output path
++    std::string loop_trace_path;   // INKLING_LOOP_TRACE_PATH: binary pass1/pass2/pass3 cosine & delta trace
++    bool  stats_enabled   = false; // INKLING_TURBO_STATS=1: print summary statistics at exit
++
++    bool post_router_enabled() const {
++        return topk_mass > 0.0f || topk_ratio > 0.0f || ca_sim_slots > 0 || !trace_path.empty();
++    }
++
++    bool loop_hook_enabled() const {
++        return loop_exit_cos > 0.0f || loop_exit_delta > 0.0f || !loop_trace_path.empty();
++    }
++};
++
++inline int env_int(const char * name, int def) {
++    const char * v = std::getenv(name);
++    return (v && v[0]) ? std::atoi(v) : def;
++}
++
++inline float env_float(const char * name, float def) {
++    const char * v = std::getenv(name);
++    return (v && v[0]) ? (float) std::atof(v) : def;
++}
++
++inline std::string env_str(const char * name) {
++    const char * v = std::getenv(name);
++    return (v && v[0]) ? std::string(v) : std::string();
++}
++
++inline const Config & get_config() {
++    static const Config cfg = []() {
++        Config c;
++        c.topk_override   = env_int("INKLING_TOPK", 0);
++        c.topk_core       = env_int("INKLING_TOPK_CORE", 0);
++        c.topk_outer      = env_int("INKLING_TOPK_OUTER", 0);
++        c.topk_min        = std::max(1, env_int("INKLING_TOPK_MIN", 4));
++        c.topk_mass       = env_float("INKLING_TOPK_MASS", 0.0f);
++        c.topk_ratio      = env_float("INKLING_TOPK_RATIO", 0.0f);
++        c.ca_sim_slots    = env_int("INKLING_CA_SIM_SLOTS", 0);
++        c.miss_floor      = env_float("INKLING_MISS_FLOOR", 0.0f);
++        c.loop_boost      = env_float("INKLING_LOOP_CACHE_BOOST", 3.0f);
++        c.loop_passes     = env_int("INKLING_LOOP_PASSES", 0);
++        c.loop_exit_cos   = env_float("INKLING_LOOP_EXIT_COS", 0.0f);
++        c.loop_exit_delta = env_float("INKLING_LOOP_EXIT_DELTA", 0.0f);
++        c.trace_path      = env_str("INKLING_TRACE_PATH");
++        c.loop_trace_path = env_str("INKLING_LOOP_TRACE_PATH");
++        c.stats_enabled   = env_int("INKLING_TURBO_STATS", 0) != 0
++                            || c.post_router_enabled()
++                            || c.loop_hook_enabled()
++                            || c.topk_override > 0
++                            || c.loop_passes > 0;
++        return c;
++    }();
++    return cfg;
++}
++
++// Physical layer mapping for Inkling-2-Mini-Base (24 phys, core [6, 18))
++inline int map_phys_layer(int il, int n_phys = 24, int core_start = 6, int core_end = 18) {
++    if (il < n_phys) return il;
++    return core_start + (il - n_phys) % (core_end - core_start);
++}
++
++inline bool is_loop_core_phys(int pil, int core_start = 6, int core_end = 18) {
++    return pil >= core_start && pil < core_end;
++}
++
++// Compact binary record for routing trace (68 bytes)
++#pragma pack(push, 1)
++struct TraceRecord {
++    uint16_t visit_il;
++    uint16_t phys_il;
++    int32_t  ids[8];
++    float    weights[8]; // normalized weights summing to ~1.0
++};
++
++struct LoopTraceRecord {
++    float cos_p1_p2;
++    float rel_delta_p1_p2;
++    float cos_p2_p3;
++    float rel_delta_p2_p3;
++    float norm_p1;
++    float norm_p2;
++    float norm_p3;
++    uint32_t exited_p2;
++};
++#pragma pack(pop)
++
++// Simulated Loop-Core-Weighted LFU/LRU VRAM Expert Cache for exact CA-TopK PPL/KL validation
++class SimExpertCache {
++public:
++    static constexpr int kPhysLayers = 24;
++    static constexpr int kExperts    = 128;
++    static constexpr int kTotalKeys  = kPhysLayers * kExperts; // 3072
++
++    explicit SimExpertCache(int slots, float loop_boost)
++        : n_slots_(slots), loop_boost_(loop_boost) {
++        slot_of_.assign(kTotalKeys, -1);
++        key_of_.assign(std::max(0, slots), -1);
++        last_use_.assign(kTotalKeys, 0);
++        crf_.assign(kTotalKeys, 0.0f);
++    }
++
++    bool is_cached(int pil, int eid) const {
++        if (n_slots_ <= 0 || pil < 0 || pil >= kPhysLayers || eid < 0 || eid >= kExperts) {
++            return false;
++        }
++        return slot_of_[pil * kExperts + eid] >= 0;
++    }
++
++    // Touch an expert that was actually executed (hit updates recency/freq; miss inserts into cache)
++    void touch(int pil, int eid) {
++        if (n_slots_ <= 0 || pil < 0 || pil >= kPhysLayers || eid < 0 || eid >= kExperts) {
++            return;
++        }
++        const int key = pil * kExperts + eid;
++        const uint64_t dt = clock_ - last_use_[key];
++        const float decay = std::exp2(-(float) dt / 128.0f);
++        crf_[key] = crf_[key] * decay + 1.0f;
++        last_use_[key] = clock_;
++
++        if (slot_of_[key] >= 0) {
++            return; // already cached
++        }
++        // Choose victim slot
++        int victim = -1;
++        if (filled_ < n_slots_) {
++            victim = filled_++;
++        } else {
++            double worst_score = -1.0;
++            for (int s = 0; s < n_slots_; ++s) {
++                const int vk = key_of_[s];
++                const int vpil = vk / kExperts;
++                const uint64_t age = clock_ - last_use_[vk] + 1;
++                const float boost = is_loop_core_phys(vpil) ? loop_boost_ : 1.0f;
++                const double score = (double) age / (std::max(0.25, (double) crf_[vk]) * (double) boost);
++                if (score > worst_score) {
++                    worst_score = score;
++                    victim = s;
++                }
++            }
++            if (victim >= 0 && key_of_[victim] >= 0) {
++                slot_of_[key_of_[victim]] = -1;
++            }
++        }
++        if (victim >= 0) {
++            key_of_[victim] = key;
++            slot_of_[key] = victim;
++        }
++    }
++
++    void advance_clock() { ++clock_; }
++
++private:
++    int n_slots_ = 0;
++    int filled_  = 0;
++    float loop_boost_ = 3.0f;
++    uint64_t clock_ = 1;
++    std::vector<int> slot_of_;
++    std::vector<int> key_of_;
++    std::vector<uint64_t> last_use_;
++    std::vector<float> crf_;
++};
++
++struct RuntimeState {
++    std::mutex mu;
++    FILE * trace_fp = nullptr;
++    FILE * loop_trace_fp = nullptr;
++    std::unique_ptr<SimExpertCache> sim_cache;
++
++    uint64_t total_visits = 0;
++    uint64_t total_experts_orig = 0;
++    uint64_t total_experts_kept = 0;
++    uint64_t total_vram_hits = 0;
++    uint64_t total_cpu_misses_before = 0;
++    uint64_t total_cpu_misses_after = 0;
++
++    uint64_t loop_tokens_total = 0;
++    uint64_t loop_tokens_exit_p2 = 0;
++    double   loop_sum_cos_12 = 0.0;
++    double   loop_sum_cos_23 = 0.0;
++    double   loop_sum_delta_12 = 0.0;
++    double   loop_sum_delta_23 = 0.0;
++
++    RuntimeState() {
++        const auto & cfg = get_config();
++        if (!cfg.trace_path.empty()) {
++            trace_fp = std::fopen(cfg.trace_path.c_str(), "wb");
++        }
++        if (!cfg.loop_trace_path.empty()) {
++            loop_trace_fp = std::fopen(cfg.loop_trace_path.c_str(), "wb");
++        }
++        if (cfg.ca_sim_slots > 0) {
++            sim_cache = std::make_unique<SimExpertCache>(cfg.ca_sim_slots, cfg.loop_boost);
++        }
++    }
++
++    ~RuntimeState() {
++        if (trace_fp) std::fclose(trace_fp);
++        if (loop_trace_fp) std::fclose(loop_trace_fp);
++        const auto & cfg = get_config();
++        if (cfg.stats_enabled && (total_visits > 0 || loop_tokens_total > 0)) {
++            std::fprintf(stderr, "\n[inkling2_turbo] === Summary Statistics ===\n");
++            if (total_visits > 0) {
++                const double avg_k = (double) total_experts_kept / (double) total_visits;
++                const double orig_k = (double) total_experts_orig / (double) total_visits;
++                std::fprintf(stderr, "[inkling2_turbo] MoE visits=%llu  avg_k=%.3f / %.3f (%.1f%% active)\n",
++                    (unsigned long long) total_visits, avg_k, orig_k, 100.0 * avg_k / std::max(1.0, orig_k));
++                if (cfg.ca_sim_slots > 0) {
++                    const double hit_rate = 100.0 * (double) total_vram_hits / std::max(1.0, (double) total_experts_orig);
++                    const double miss_red = 100.0 * (1.0 - (double) total_cpu_misses_after / std::max(1.0, (double) total_cpu_misses_before));
++                    std::fprintf(stderr, "[inkling2_turbo] SimVRAMCache(%d slots, boost=%.1f): orig_hit_rate=%.2f%%  cpu_misses=%llu -> %llu (-%.2f%%)\n",
++                        cfg.ca_sim_slots, cfg.loop_boost, hit_rate,
++                        (unsigned long long) total_cpu_misses_before,
++                        (unsigned long long) total_cpu_misses_after,
++                        miss_red);
++                }
++            }
++            if (loop_tokens_total > 0) {
++                const double exit_pct = 100.0 * (double) loop_tokens_exit_p2 / (double) loop_tokens_total;
++                const double avg_passes = 3.0 - (double) loop_tokens_exit_p2 / (double) loop_tokens_total;
++                std::fprintf(stderr, "[inkling2_turbo] DynamicLoop: tokens=%llu  p2_exits=%llu (%.2f%%)  avg_passes=%.3f\n",
++                    (unsigned long long) loop_tokens_total,
++                    (unsigned long long) loop_tokens_exit_p2,
++                    exit_pct, avg_passes);
++                std::fprintf(stderr, "[inkling2_turbo]   mean cos(p1,p2)=%.5f rel_d(p1,p2)=%.4f | mean cos(p2,p3)=%.5f rel_d(p2,p3)=%.4f\n",
++                    loop_sum_cos_12 / loop_tokens_total,
++                    loop_sum_delta_12 / loop_tokens_total,
++                    loop_sum_cos_23 / loop_tokens_total,
++                    loop_sum_delta_23 / loop_tokens_total);
++            }
++            std::fflush(stderr);
++        }
++    }
++};
++
++inline RuntimeState & get_state() {
++    static RuntimeState st;
++    return st;
++}
++
++// Custom ggml_map_custom2_inplace callback on (weights [1, K, T], selected_experts [K, T])
++inline void post_router_custom_op(
++        struct ggml_tensor * dst,
++        const struct ggml_tensor * a, // weights [1, K, T] F32
++        const struct ggml_tensor * b, // selected_experts [K, T] I32
++        int ith, int nth, void * userdata) {
++    (void) nth;
++    if (ith != 0) return;
++
++    const auto & cfg = get_config();
++    auto & st = get_state();
++    std::lock_guard<std::mutex> lock(st.mu);
++
++    const int visit_il = (int)(intptr_t) userdata;
++    const int phys_il  = map_phys_layer(visit_il);
++    const int K = (int) a->ne[1];
++    const int T = (int) a->ne[2];
++    const int K_cap = std::min(K, 8);
++
++    for (int t = 0; t < T; ++t) {
++        std::array<int32_t, 8> ids{};
++        std::array<float, 8>   w{};
++        float sum_w = 0.0f;
++        for (int j = 0; j < K_cap; ++j) {
++            const char * id_ptr = (const char *) b->data + (size_t) j * b->nb[0] + (size_t) t * b->nb[1];
++            const char * w_ptr  = (const char *) a->data + (size_t) j * a->nb[1] + (size_t) t * a->nb[2];
++            ids[j] = *(const int32_t *) id_ptr;
++            w[j]   = *(const float *) w_ptr;
++            sum_w += w[j];
++        }
++        const float inv_sum = sum_w > 1e-12f ? (1.0f / sum_w) : 0.0f;
++
++        if (st.trace_fp) {
++            TraceRecord rec{};
++            rec.visit_il = (uint16_t) visit_il;
++            rec.phys_il  = (uint16_t) phys_il;
++            for (int j = 0; j < 8; ++j) {
++                rec.ids[j]     = j < K_cap ? ids[j] : -1;
++                rec.weights[j] = j < K_cap ? (w[j] * inv_sum) : 0.0f;
++            }
++            std::fwrite(&rec, sizeof(rec), 1, st.trace_fp);
++        }
++
++        // Order indices by descending routing weight
++        std::array<int, 8> order{};
++        for (int j = 0; j < K_cap; ++j) order[j] = j;
++        std::sort(order.begin(), order.begin() + K_cap, [&](int i1, int i2) {
++            return w[i1] > w[i2];
++        });
++
++        std::array<bool, 8> keep{};
++        std::array<bool, 8> hit{};
++        int n_hits = 0;
++        int n_miss_before = 0;
++        if (st.sim_cache) {
++            for (int j = 0; j < K_cap; ++j) {
++                hit[j] = st.sim_cache->is_cached(phys_il, ids[j]);
++                if (hit[j]) ++n_hits; else ++n_miss_before;
++            }
++        }
++
++        const float w_max = w[order[0]];
++        int kept_cnt = 0;
++        float kept_mass = 0.0f;
++
++        if (st.sim_cache) {
++            // Cache-Aware Adaptive Top-K (CA-TopK):
++            // 1) Always keep all VRAM hits (near-zero GPU cost).
++            // 2) Keep misses in descending weight order while:
++            //    - kept_cnt < topk_min, OR
++            //    - (share >= miss_floor AND (topk_mass <= 0 || kept_mass < topk_mass))
++            for (int j = 0; j < K_cap; ++j) {
++                if (hit[j]) {
++                    keep[j] = true;
++                    ++kept_cnt;
++                    kept_mass += w[j] * inv_sum;
++                }
++            }
++            for (int r = 0; r < K_cap; ++r) {
++                const int j = order[r];
++                if (keep[j]) continue;
++                const float share = w[j] * inv_sum;
++                const bool need_min   = kept_cnt < cfg.topk_min;
++                const bool above_floor = (cfg.miss_floor <= 0.0f) || (share >= cfg.miss_floor);
++                const bool need_mass  = (cfg.topk_mass <= 0.0f) || (kept_mass < cfg.topk_mass);
++                const bool above_rat  = (cfg.topk_ratio <= 0.0f) || (w[j] >= cfg.topk_ratio * w_max);
++                if (need_min || (above_floor && need_mass && above_rat)) {
++                    keep[j] = true;
++                    ++kept_cnt;
++                    kept_mass += share;
++                }
++            }
++            // Update simulated cache ONLY for executed experts
++            int n_miss_after = 0;
++            for (int j = 0; j < K_cap; ++j) {
++                if (keep[j]) {
++                    if (!hit[j]) ++n_miss_after;
++                    st.sim_cache->touch(phys_il, ids[j]);
++                }
++            }
++            st.sim_cache->advance_clock();
++            st.total_vram_hits += (uint64_t) n_hits;
++            st.total_cpu_misses_before += (uint64_t) n_miss_before;
++            st.total_cpu_misses_after  += (uint64_t) n_miss_after;
++        } else if (cfg.topk_mass > 0.0f || cfg.topk_ratio > 0.0f) {
++            for (int r = 0; r < K_cap; ++r) {
++                const int j = order[r];
++                const float share = w[j] * inv_sum;
++                const bool need_min  = kept_cnt < cfg.topk_min;
++                const bool need_mass = (cfg.topk_mass <= 0.0f) || (kept_mass < cfg.topk_mass);
++                const bool above_rat = (cfg.topk_ratio <= 0.0f) || (w[j] >= cfg.topk_ratio * w_max);
++                if (need_min || (need_mass && above_rat)) {
++                    keep[j] = true;
++                    ++kept_cnt;
++                    kept_mass += share;
++                }
++            }
++        } else {
++            for (int j = 0; j < K_cap; ++j) keep[j] = true;
++            kept_cnt = K_cap;
++        }
++
++        // Renormalize surviving weights back to original sum_w (route_scale = 8.0f)
++        if (kept_cnt < K_cap) {
++            float kept_sum = 0.0f;
++            for (int j = 0; j < K_cap; ++j) {
++                if (keep[j]) kept_sum += w[j];
++            }
++            const float renorm = kept_sum > 1e-12f ? (sum_w / kept_sum) : 1.0f;
++            for (int j = 0; j < K_cap; ++j) {
++                char * dst_ptr = (char *) dst->data + (size_t) j * dst->nb[1] + (size_t) t * dst->nb[2];
++                *(float *) dst_ptr = keep[j] ? (w[j] * renorm) : 0.0f;
++            }
++        }
++
++        st.total_visits += 1;
++        st.total_experts_orig += (uint64_t) K_cap;
++        st.total_experts_kept += (uint64_t) kept_cnt;
++    }
++}
++
++// Custom ggml_map_custom3_inplace callback on (cur_p3 [C, T], cur_p1 [C, T], cur_p2 [C, T])
++// Measures pass-to-pass hidden state convergence AND optionally substitutes cur_p2 for easy tokens.
++inline void loop_exit_custom_op(
++        struct ggml_tensor * dst,
++        const struct ggml_tensor * a, // cur_p3 [C, T] F32 (aliased with dst)
++        const struct ggml_tensor * b, // cur_p1 [C, T] F32
++        const struct ggml_tensor * c, // cur_p2 [C, T] F32
++        int ith, int nth, void * userdata) {
++    (void) nth;
++    (void) userdata;
++    if (ith != 0) return;
++
++    const auto & cfg = get_config();
++    auto & st = get_state();
++    std::lock_guard<std::mutex> lock(st.mu);
++
++    const int C = (int) a->ne[0];
++    const int T = (int) a->ne[1];
++
++    for (int t = 0; t < T; ++t) {
++        const float * p3 = (const float *) ((const char *) a->data + (size_t) t * a->nb[1]);
++        const float * p1 = (const float *) ((const char *) b->data + (size_t) t * b->nb[1]);
++        const float * p2 = (const float *) ((const char *) c->data + (size_t) t * c->nb[1]);
++        float * out      = (float *)       ((char *)       dst->data + (size_t) t * dst->nb[1]);
++
++        double dot12 = 0.0, dot23 = 0.0;
++        double n1 = 0.0, n2 = 0.0, n3 = 0.0;
++        double d12 = 0.0, d23 = 0.0;
++        for (int i = 0; i < C; ++i) {
++            const double v1 = p1[i], v2 = p2[i], v3 = p3[i];
++            dot12 += v1 * v2;
++            dot23 += v2 * v3;
++            n1 += v1 * v1;
++            n2 += v2 * v2;
++            n3 += v3 * v3;
++            const double diff12 = v2 - v1;
++            const double diff23 = v3 - v2;
++            d12 += diff12 * diff12;
++            d23 += diff23 * diff23;
++        }
++        const float norm1 = (float) std::sqrt(n1 + 1e-12);
++        const float norm2 = (float) std::sqrt(n2 + 1e-12);
++        const float norm3 = (float) std::sqrt(n3 + 1e-12);
++        const float cos12 = (float) (dot12 / ((double) norm1 * (double) norm2));
++        const float cos23 = (float) (dot23 / ((double) norm2 * (double) norm3));
++        const float rel12 = (float) (std::sqrt(d12) / (double) norm2);
++        const float rel23 = (float) (std::sqrt(d23) / (double) norm3);
++
++        // Causal early-exit decision using ONLY pass-1 and pass-2 information!
++        bool exit_p2 = false;
++        if (cfg.loop_exit_cos > 0.0f && cos12 >= cfg.loop_exit_cos) {
++            exit_p2 = true;
++        }
++        if (cfg.loop_exit_delta > 0.0f && rel12 <= cfg.loop_exit_delta) {
++            exit_p2 = true;
++        }
++
++        if (exit_p2) {
++            std::memcpy(out, p2, (size_t) C * sizeof(float));
++            st.loop_tokens_exit_p2 += 1;
++        }
++
++        st.loop_tokens_total += 1;
++        st.loop_sum_cos_12   += cos12;
++        st.loop_sum_cos_23   += cos23;
++        st.loop_sum_delta_12 += rel12;
++        st.loop_sum_delta_23 += rel23;
++
++        if (st.loop_trace_fp) {
++            LoopTraceRecord rec{cos12, rel12, cos23, rel23, norm1, norm2, norm3, exit_p2 ? 1u : 0u};
++            std::fwrite(&rec, sizeof(rec), 1, st.loop_trace_fp);
++        }
++    }
++}
++
++} // namespace inkling2_turbo

@@ -1,0 +1,261 @@
+[
+  {
+    "name": "baseline_3pass_top8",
+    "env": {
+      "INKLING_TRACE_PATH": "eval/base_routing_trace.bin",
+      "INKLING_LOOP_TRACE_PATH": "eval/base_loop_trace.bin"
+    },
+    "ppl": 1.4489,
+    "mean_kld": null,
+    "median_kld": null,
+    "same_top_p": null,
+    "kld_delta_ppl": null,
+    "ppl_rc": 0,
+    "ppl_wall_s": 61.41,
+    "cpu_decode_tok_s": 5.02,
+    "completion": "The capital of France is Paris. The capital of the United States is Washington, D.C. The capital of the United Kingdom is London.",
+    "turbo_stats": {
+      "line_0": "[inkling2_turbo] === Summary Statistics ===",
+      "line_1": "[inkling2_turbo] MoE visits=24624  avg_k=8.000 / 8.000 (100.0% active)",
+      "line_2": "[inkling2_turbo] DynamicLoop: tokens=513  p2_exits=0 (0.00%)  avg_passes=3.000",
+      "line_3": "[inkling2_turbo]   mean cos(p1,p2)=0.92602 rel_d(p1,p2)=0.4747 | mean cos(p2,p3)=0.37064 rel_d(p2,p3)=1.1817"
+    },
+    "delta_ppl": 0.0,
+    "ppl_ratio": 1.0
+  },
+  {
+    "name": "static_top6",
+    "env": {
+      "INKLING_TOPK": "6"
+    },
+    "ppl": 1.481264,
+    "mean_kld": 0.013663,
+    "median_kld": 0.000535,
+    "same_top_p": 97.638,
+    "kld_delta_ppl": 0.042611,
+    "ppl_rc": 0,
+    "ppl_wall_s": 53.24,
+    "cpu_decode_tok_s": 4.18,
+    "completion": "The capital of France is Paris. The capital of the United States is Washington, D.C. The capital of the United Kingdom is London.",
+    "turbo_stats": {},
+    "delta_ppl": 0.0324,
+    "ppl_ratio": 1.0223
+  },
+  {
+    "name": "static_top5",
+    "env": {
+      "INKLING_TOPK": "5"
+    },
+    "ppl": 1.500759,
+    "mean_kld": 0.032479,
+    "median_kld": 0.00111,
+    "same_top_p": 96.457,
+    "kld_delta_ppl": 0.062105,
+    "ppl_rc": 0,
+    "ppl_wall_s": 65.28,
+    "cpu_decode_tok_s": 6.41,
+    "completion": "The capital of France is Paris. It is the largest city in France and the most populous city in the European Union. It is the most",
+    "turbo_stats": {},
+    "delta_ppl": 0.0519,
+    "ppl_ratio": 1.0358
+  },
+  {
+    "name": "static_top4",
+    "env": {
+      "INKLING_TOPK": "4"
+    },
+    "ppl": 1.55066,
+    "mean_kld": 0.06027,
+    "median_kld": 0.002159,
+    "same_top_p": 93.701,
+    "kld_delta_ppl": 0.112007,
+    "ppl_rc": 0,
+    "ppl_wall_s": 43.43,
+    "cpu_decode_tok_s": 7.29,
+    "completion": "The capital of France is Paris. It is the most visited city in the world, with 30 million tourists every year. It is also",
+    "turbo_stats": {},
+    "delta_ppl": 0.1018,
+    "ppl_ratio": 1.0702
+  },
+  {
+    "name": "asym_core6_outer4",
+    "env": {
+      "INKLING_TOPK_CORE": "6",
+      "INKLING_TOPK_OUTER": "4"
+    },
+    "ppl": 1.512367,
+    "mean_kld": 0.036684,
+    "median_kld": 0.001069,
+    "same_top_p": 95.276,
+    "kld_delta_ppl": 0.073714,
+    "ppl_rc": 0,
+    "ppl_wall_s": 49.8,
+    "cpu_decode_tok_s": 6.24,
+    "completion": "The capital of France is Paris. It is the most populous city in France and the most populous city in the European Union. It is",
+    "turbo_stats": {},
+    "delta_ppl": 0.0635,
+    "ppl_ratio": 1.0438
+  },
+  {
+    "name": "ca_topk_balanced_865slots",
+    "env": {
+      "INKLING_CA_SIM_SLOTS": "865",
+      "INKLING_TOPK_MIN": "5",
+      "INKLING_TOPK_MASS": "0.90",
+      "INKLING_MISS_FLOOR": "0.06",
+      "INKLING_LOOP_CACHE_BOOST": "3.0"
+    },
+    "ppl": 1.455052,
+    "mean_kld": 0.005978,
+    "median_kld": 0.000258,
+    "same_top_p": 99.213,
+    "kld_delta_ppl": 0.016398,
+    "ppl_rc": 0,
+    "ppl_wall_s": 60.82,
+    "cpu_decode_tok_s": 5.12,
+    "completion": "The capital of France is Paris. The capital of the United States is Washington, D.C. The capital of the United Kingdom is London.",
+    "turbo_stats": {
+      "line_0": "[inkling2_turbo] === Summary Statistics ===",
+      "line_1": "[inkling2_turbo] MoE visits=24624  avg_k=7.765 / 8.000 (97.1% active)",
+      "line_2": "[inkling2_turbo] SimVRAMCache(865 slots, boost=3.0): orig_hit_rate=94.80%  cpu_misses=10238 -> 4447 (-56.56%)"
+    },
+    "delta_ppl": 0.0062,
+    "ppl_ratio": 1.0042
+  },
+  {
+    "name": "ca_topk_fast_865slots",
+    "env": {
+      "INKLING_CA_SIM_SLOTS": "865",
+      "INKLING_TOPK_MIN": "4",
+      "INKLING_TOPK_MASS": "0.85",
+      "INKLING_MISS_FLOOR": "0.08",
+      "INKLING_LOOP_CACHE_BOOST": "3.0"
+    },
+    "ppl": 1.46431,
+    "mean_kld": 0.009397,
+    "median_kld": 0.000382,
+    "same_top_p": 98.819,
+    "kld_delta_ppl": 0.025656,
+    "ppl_rc": 0,
+    "ppl_wall_s": 63.26,
+    "cpu_decode_tok_s": 4.74,
+    "completion": "The capital of France is Paris. It is the largest city in France and the most populous city in the European Union. It is also the",
+    "turbo_stats": {
+      "line_0": "[inkling2_turbo] === Summary Statistics ===",
+      "line_1": "[inkling2_turbo] MoE visits=24624  avg_k=7.535 / 8.000 (94.2% active)",
+      "line_2": "[inkling2_turbo] SimVRAMCache(865 slots, boost=3.0): orig_hit_rate=92.22%  cpu_misses=15335 -> 3895 (-74.60%)"
+    },
+    "delta_ppl": 0.0154,
+    "ppl_ratio": 1.0106
+  },
+  {
+    "name": "ca_topk_ultra_865slots",
+    "env": {
+      "INKLING_CA_SIM_SLOTS": "865",
+      "INKLING_TOPK_MIN": "3",
+      "INKLING_TOPK_MASS": "0.80",
+      "INKLING_MISS_FLOOR": "0.10",
+      "INKLING_LOOP_CACHE_BOOST": "3.0"
+    },
+    "ppl": 1.466677,
+    "mean_kld": 0.010761,
+    "median_kld": 0.000339,
+    "same_top_p": 98.819,
+    "kld_delta_ppl": 0.028023,
+    "ppl_rc": 0,
+    "ppl_wall_s": 65.34,
+    "cpu_decode_tok_s": 3.98,
+    "completion": "The capital of France is Paris. It is the largest city in France and the most populous city in Western Europe. It is also the most",
+    "turbo_stats": {
+      "line_0": "[inkling2_turbo] === Summary Statistics ===",
+      "line_1": "[inkling2_turbo] MoE visits=24624  avg_k=7.297 / 8.000 (91.2% active)",
+      "line_2": "[inkling2_turbo] SimVRAMCache(865 slots, boost=3.0): orig_hit_rate=89.47%  cpu_misses=20739 -> 3423 (-83.49%)"
+    },
+    "delta_ppl": 0.0178,
+    "ppl_ratio": 1.0123
+  },
+  {
+    "name": "fixed_2pass_top8",
+    "env": {
+      "INKLING_LOOP_PASSES": "2"
+    },
+    "ppl": 2.358998,
+    "mean_kld": 0.45131,
+    "median_kld": 0.108743,
+    "same_top_p": 82.677,
+    "kld_delta_ppl": 0.920344,
+    "ppl_rc": 0,
+    "ppl_wall_s": 74.2,
+    "cpu_decode_tok_s": 4.59,
+    "completion": "The capital of France is Paris. Paris is the capital of France. Paris is the capital of France. Paris is the capital of France. Paris",
+    "turbo_stats": {},
+    "delta_ppl": 0.9101,
+    "ppl_ratio": 1.6281
+  },
+  {
+    "name": "dynloop_cos098",
+    "env": {
+      "INKLING_LOOP_EXIT_COS": "0.98"
+    },
+    "ppl": 1.448889,
+    "mean_kld": 0.0,
+    "median_kld": 0.0,
+    "same_top_p": 100.0,
+    "kld_delta_ppl": 0.010235,
+    "ppl_rc": 0,
+    "ppl_wall_s": 52.12,
+    "cpu_decode_tok_s": 5.14,
+    "completion": "The capital of France is Paris. The capital of the United States is Washington, D.C. The capital of the United Kingdom is London.",
+    "turbo_stats": {
+      "line_0": "[inkling2_turbo] === Summary Statistics ===",
+      "line_1": "[inkling2_turbo] DynamicLoop: tokens=513  p2_exits=0 (0.00%)  avg_passes=3.000",
+      "line_2": "[inkling2_turbo]   mean cos(p1,p2)=0.92602 rel_d(p1,p2)=0.4747 | mean cos(p2,p3)=0.37064 rel_d(p2,p3)=1.1817"
+    },
+    "delta_ppl": -0.0,
+    "ppl_ratio": 1.0
+  },
+  {
+    "name": "dynloop_cos095",
+    "env": {
+      "INKLING_LOOP_EXIT_COS": "0.95"
+    },
+    "ppl": 1.458583,
+    "mean_kld": 0.00365,
+    "median_kld": 3.7e-05,
+    "same_top_p": 100.0,
+    "kld_delta_ppl": 0.019929,
+    "ppl_rc": 0,
+    "ppl_wall_s": 50.54,
+    "cpu_decode_tok_s": 5.79,
+    "completion": "The capital of France is Paris. The capital of the United States is Washington, D.C. The capital of the United States is Washington,",
+    "turbo_stats": {
+      "line_0": "[inkling2_turbo] === Summary Statistics ===",
+      "line_1": "[inkling2_turbo] DynamicLoop: tokens=513  p2_exits=32 (6.24%)  avg_passes=2.938",
+      "line_2": "[inkling2_turbo]   mean cos(p1,p2)=0.92602 rel_d(p1,p2)=0.4747 | mean cos(p2,p3)=0.37064 rel_d(p2,p3)=1.1817"
+    },
+    "delta_ppl": 0.0097,
+    "ppl_ratio": 1.0067
+  },
+  {
+    "name": "dynloop_cos090",
+    "env": {
+      "INKLING_LOOP_EXIT_COS": "0.90"
+    },
+    "ppl": 1.868192,
+    "mean_kld": 0.248415,
+    "median_kld": 0.053519,
+    "same_top_p": 90.157,
+    "kld_delta_ppl": 0.429538,
+    "ppl_rc": 0,
+    "ppl_wall_s": 50.96,
+    "cpu_decode_tok_s": 5.63,
+    "completion": "The capital of France is Paris. The capital of France is Paris. The capital of France is Paris.\\n\\nThe capital of France is Paris.",
+    "turbo_stats": {
+      "line_0": "[inkling2_turbo] === Summary Statistics ===",
+      "line_1": "[inkling2_turbo] DynamicLoop: tokens=513  p2_exits=468 (91.23%)  avg_passes=2.088",
+      "line_2": "[inkling2_turbo]   mean cos(p1,p2)=0.92602 rel_d(p1,p2)=0.4747 | mean cos(p2,p3)=0.37064 rel_d(p2,p3)=1.1817"
+    },
+    "delta_ppl": 0.4193,
+    "ppl_ratio": 1.2894
+  }
+]

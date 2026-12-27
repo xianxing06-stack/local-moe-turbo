@@ -1,0 +1,129 @@
+The looped transformer architecture decouples parameter storage from per-token computational depth by applying a shared core of transformer layers multiple times before projecting to the output vocabulary. In a sparse mixture-of-experts model with 128 routed experts and top-8 routing per layer, each token activates only a small fraction of the total parameters. However, because expert selection follows a skewed distribution across layers and contexts, caching frequently activated experts in high-bandwidth GPU memory while computing cache misses on the CPU in pinned system RAM can eliminate PCIe transfer bottlenecks during autoregressive decoding.
+
+def binary_search(arr: list[int], target: int) -> int:
+    lo, hi = 0, len(arr) - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if arr[mid] == target:
+            return mid
+        elif arr[mid] < target:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1
+
+class LRUCache:
+    def __init__(self, capacity: int):
+        self.capacity = capacity
+        self.store = {}
+        self.order = []
+
+    def get(self, key: int) -> int:
+        if key not in self.store:
+            return -1
+        self.order.remove(key)
+        self.order.append(key)
+        return self.store[key]
+
+    def put(self, key: int, value: int) -> None:
+        if key in self.store:
+            self.order.remove(key)
+        elif len(self.store) >= self.capacity:
+            oldest = self.order.pop(0)
+            del self.store[oldest]
+        self.store[key] = value
+        self.order.append(key)
+
+量子力学において、波動関数は物理系の量子状態を完全に記述する複素数値関数であり、その絶対値の二乗は粒子が特定の位置に見出される確率密度を与える。シュレーディンガー方程式は、ハミルトニアン演算子を用いてこの波動関数の時間発展を決定論的に記述する基本方程式である。一方で、大規模言語モデルの推論最適化においては、重みの低ビット量子化、エキスパート選択の動的枝刈り、および計算グラフの融合によってメモリ帯域幅の制約を克服することが実用的な生成速度を達成する鍵となる。
+
+In 1969, the Apollo 11 mission successfully landed the first humans on the Moon. Commander Neil Armstrong and Lunar Module Pilot Buzz Aldrin descended to the Sea of Tranquility in the lunar module Eagle, while Command Module Pilot Michael Collins remained in lunar orbit aboard Columbia. The guidance computer aboard the spacecraft operated with only 72 kilobytes of read-only memory and 4 kilobytes of erasable magnetic-core memory, demonstrating that careful software engineering and resource budgeting can achieve extraordinary reliability under extreme hardware constraints.
+
+To compute the singular value decomposition of a real matrix A of dimension m by n, we factor A into U * Sigma * V^T, where U is an m by m orthogonal matrix, Sigma is an m by n rectangular diagonal matrix with non-negative real numbers on the diagonal, and V is an n by n orthogonal matrix. Low-rank approximations formed by retaining only the top r singular values minimize the Frobenius norm reconstruction error according to the Eckart-Young-Mirsky theorem.
+
+
+The looped transformer architecture decouples parameter storage from per-token computational depth by applying a shared core of transformer layers multiple times before projecting to the output vocabulary. In a sparse mixture-of-experts model with 128 routed experts and top-8 routing per layer, each token activates only a small fraction of the total parameters. However, because expert selection follows a skewed distribution across layers and contexts, caching frequently activated experts in high-bandwidth GPU memory while computing cache misses on the CPU in pinned system RAM can eliminate PCIe transfer bottlenecks during autoregressive decoding.
+
+def binary_search(arr: list[int], target: int) -> int:
+    lo, hi = 0, len(arr) - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if arr[mid] == target:
+            return mid
+        elif arr[mid] < target:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1
+
+class LRUCache:
+    def __init__(self, capacity: int):
+        self.capacity = capacity
+        self.store = {}
+        self.order = []
+
+    def get(self, key: int) -> int:
+        if key not in self.store:
+            return -1
+        self.order.remove(key)
+        self.order.append(key)
+        return self.store[key]
+
+    def put(self, key: int, value: int) -> None:
+        if key in self.store:
+            self.order.remove(key)
+        elif len(self.store) >= self.capacity:
+            oldest = self.order.pop(0)
+            del self.store[oldest]
+        self.store[key] = value
+        self.order.append(key)
+
+量子力学において、波動関数は物理系の量子状態を完全に記述する複素数値関数であり、その絶対値の二乗は粒子が特定の位置に見出される確率密度を与える。シュレーディンガー方程式は、ハミルトニアン演算子を用いてこの波動関数の時間発展を決定論的に記述する基本方程式である。一方で、大規模言語モデルの推論最適化においては、重みの低ビット量子化、エキスパート選択の動的枝刈り、および計算グラフの融合によってメモリ帯域幅の制約を克服することが実用的な生成速度を達成する鍵となる。
+
+In 1969, the Apollo 11 mission successfully landed the first humans on the Moon. Commander Neil Armstrong and Lunar Module Pilot Buzz Aldrin descended to the Sea of Tranquility in the lunar module Eagle, while Command Module Pilot Michael Collins remained in lunar orbit aboard Columbia. The guidance computer aboard the spacecraft operated with only 72 kilobytes of read-only memory and 4 kilobytes of erasable magnetic-core memory, demonstrating that careful software engineering and resource budgeting can achieve extraordinary reliability under extreme hardware constraints.
+
+To compute the singular value decomposition of a real matrix A of dimension m by n, we factor A into U * Sigma * V^T, where U is an m by m orthogonal matrix, Sigma is an m by n rectangular diagonal matrix with non-negative real numbers on the diagonal, and V is an n by n orthogonal matrix. Low-rank approximations formed by retaining only the top r singular values minimize the Frobenius norm reconstruction error according to the Eckart-Young-Mirsky theorem.
+
+
+The looped transformer architecture decouples parameter storage from per-token computational depth by applying a shared core of transformer layers multiple times before projecting to the output vocabulary. In a sparse mixture-of-experts model with 128 routed experts and top-8 routing per layer, each token activates only a small fraction of the total parameters. However, because expert selection follows a skewed distribution across layers and contexts, caching frequently activated experts in high-bandwidth GPU memory while computing cache misses on the CPU in pinned system RAM can eliminate PCIe transfer bottlenecks during autoregressive decoding.
+
+def binary_search(arr: list[int], target: int) -> int:
+    lo, hi = 0, len(arr) - 1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if arr[mid] == target:
+            return mid
+        elif arr[mid] < target:
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return -1
+
+class LRUCache:
+    def __init__(self, capacity: int):
+        self.capacity = capacity
+        self.store = {}
+        self.order = []
+
+    def get(self, key: int) -> int:
+        if key not in self.store:
+            return -1
+        self.order.remove(key)
+        self.order.append(key)
+        return self.store[key]
+
+    def put(self, key: int, value: int) -> None:
+        if key in self.store:
+            self.order.remove(key)
+        elif len(self.store) >= self.capacity:
+            oldest = self.order.pop(0)
+            del self.store[oldest]
+        self.store[key] = value
+        self.order.append(key)
+
+量子力学において、波動関数は物理系の量子状態を完全に記述する複素数値関数であり、その絶対値の二乗は粒子が特定の位置に見出される確率密度を与える。シュレーディンガー方程式は、ハミルトニアン演算子を用いてこの波動関数の時間発展を決定論的に記述する基本方程式である。一方で、大規模言語モデルの推論最適化においては、重みの低ビット量子化、エキスパート選択の動的枝刈り、および計算グラフの融合によってメモリ帯域幅の制約を克服することが実用的な生成速度を達成する鍵となる。
+
+In 1969, the Apollo 11 mission successfully landed the first humans on the Moon. Commander Neil Armstrong and Lunar Module Pilot Buzz Aldrin descended to the Sea of Tranquility in the lunar module Eagle, while Command Module Pilot Michael Collins remained in lunar orbit aboard Columbia. The guidance computer aboard the spacecraft operated with only 72 kilobytes of read-only memory and 4 kilobytes of erasable magnetic-core memory, demonstrating that careful software engineering and resource budgeting can achieve extraordinary reliability under extreme hardware constraints.
+
+To compute the singular value decomposition of a real matrix A of dimension m by n, we factor A into U * Sigma * V^T, where U is an m by m orthogonal matrix, Sigma is an m by n rectangular diagonal matrix with non-negative real numbers on the diagonal, and V is an n by n orthogonal matrix. Low-rank approximations formed by retaining only the top r singular values minimize the Frobenius norm reconstruction error according to the Eckart-Young-Mirsky theorem.
+
+

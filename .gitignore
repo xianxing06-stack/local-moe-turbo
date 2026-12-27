@@ -1,0 +1,12 @@
+# Large local model weights, builds, and vendored upstream checkouts (CI clones pinned commits + applies patches/)
+models/*.gguf
+models/*.bin
+models/dynamic-loop-router/
+build-*/
+engines/
+dist/
+eval/*.bin
+configs/.runtime_*.json
+__pycache__/
+*.pyc
+.pytest_cache/

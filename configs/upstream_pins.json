@@ -1,0 +1,14 @@
+{
+  "mantissa": {
+    "repo": "https://github.com/Rccrd12/mantissa.git",
+    "commit": "d49ffe5b3a08ee77387716eb84d108ca3f31dea5",
+    "patch": "patches/mantissa_ik2_turbo.patch"
+  },
+  "llamacpp": {
+    "repo": "https://github.com/ggml-org/llama.cpp.git",
+    "commit": "9835ebd03ce75497e8c6ab04397d1ef4a5c47ebe",
+    "patch": "patches/llama_cpp_inkling_turbo.patch"
+  },
+  "cuda_version": "12.8.1",
+  "cuda_arch": "86"
+}

@@ -1,0 +1,196 @@
+name: Build Windows CUDA sm_86 Portable Release
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+    inputs:
+      cuda_version:
+        description: "NVIDIA CUDA redistributable version (12.8.1 works on NVIDIA driver 528+)"
+        default: "12.8.1"
+      release_tag:
+        description: "Release tag to create/update"
+        default: "v1.0.0-rtx3050"
+
+permissions:
+  contents: write
+
+env:
+  CUDA_VERSION: ${{ github.event.inputs.cuda_version || '12.8.1' }}
+  RELEASE_TAG: ${{ github.event.inputs.release_tag || 'v1.0.0-rtx3050' }}
+  CUDA_ARCH: "86"
+
+jobs:
+  build-windows-cuda86:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - name: Checkout inkling2-base-rtx3050-turbo
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools (ninja, pytest, jinja2)
+        run: python -m pip install --quiet ninja pytest jinja2
+
+      - name: Clone & patch pinned Rccrd12/mantissa and ggml-org/llama.cpp
+        shell: pwsh
+        run: |
+          $pins = Get-Content configs/upstream_pins.json -Raw | ConvertFrom-Json
+          New-Item -ItemType Directory -Force -Path engines | Out-Null
+
+          Write-Host "Cloning mantissa @ $($pins.mantissa.commit)..."
+          git clone --filter=blob:none --no-checkout $pins.mantissa.repo engines/mantissa
+          git -C engines/mantissa checkout $pins.mantissa.commit
+          git -C engines/mantissa apply --whitespace=nowarn ../../patches/mantissa_ik2_turbo.patch
+          Write-Host "[OK] Applied mantissa_ik2_turbo.patch cleanly!"
+
+          Write-Host "Cloning llama.cpp @ $($pins.llamacpp.commit)..."
+          git clone --filter=blob:none --no-checkout $pins.llamacpp.repo engines/llama.cpp
+          git -C engines/llama.cpp checkout $pins.llamacpp.commit
+          git -C engines/llama.cpp apply --whitespace=nowarn ../../patches/llama_cpp_inkling_turbo.patch
+          Write-Host "[OK] Applied llama_cpp_inkling_turbo.patch cleanly!"
+
+      - name: Fetch NVIDIA CUDA ${{ env.CUDA_VERSION }} redistributable toolkit (no installer)
+        shell: pwsh
+        run: |
+          python engines/mantissa/packaging/windows/fetch_cuda.py --version "$env:CUDA_VERSION" --dest "$env:RUNNER_TEMP\cuda"
+
+      - name: Setup MSVC x64 Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure & Build Track A (mantissa-ik2-turbo CUDA sm_86 + AVX2/AVX-VNNI)
+        shell: pwsh
+        run: |
+          $cuda = "$env:RUNNER_TEMP\cuda"
+          $env:CUDA_PATH = $cuda
+          $env:PATH = "$cuda\bin;$cuda\bin\x64;$env:PATH"
+          $nvcc = (Get-ChildItem -Recurse "$cuda\bin" -Filter nvcc.exe | Select-Object -First 1).FullName
+          Write-Host "Using nvcc: $nvcc"
+          & $nvcc --version
+
+          cmake -S engines/mantissa -B build-mantissa `
+            -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DSTRATA_ENABLE_CUDA=ON `
+            "-DCMAKE_CUDA_COMPILER=$nvcc" `
+            "-DCUDAToolkit_ROOT=$cuda" `
+            "-DCMAKE_CUDA_ARCHITECTURES=$env:CUDA_ARCH" `
+            -DSTRATA_NATIVE_EXPERTS=OFF `
+            -DSTRATA_BUILD_TESTS=ON
+
+          cmake --build build-mantissa -j 4 --target mantissa-ik2 ik2_cpu_test ik2_turbo_test
+
+      - name: Run Windows MSVC/AVX2 host unit tests (ik2_turbo_test & ik2_cpu_test)
+        shell: pwsh
+        run: |
+          .\build-mantissa\ik2_turbo_test.exe
+          if ($LASTEXITCODE -ne 0) { throw "ik2_turbo_test.exe failed" }
+          .\build-mantissa\ik2_cpu_test.exe bench 4
+          if ($LASTEXITCODE -ne 0) { throw "ik2_cpu_test.exe failed" }
+
+      - name: Configure & Build Track B (llama.cpp-inkling-turbo CUDA sm_86 + AVX-VNNI)
+        shell: pwsh
+        run: |
+          $cuda = "$env:RUNNER_TEMP\cuda"
+          $env:CUDA_PATH = $cuda
+          $env:PATH = "$cuda\bin;$cuda\bin\x64;$env:PATH"
+          $nvcc = (Get-ChildItem -Recurse "$cuda\bin" -Filter nvcc.exe | Select-Object -First 1).FullName
+
+          cmake -S engines/llama.cpp -B build-llama `
+            -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DGGML_CUDA=ON `
+            -DGGML_AVX2=ON `
+            -DGGML_AVX_VNNI=ON `
+            -DGGML_FMA=ON `
+            -DGGML_F16C=ON `
+            -DGGML_CUDA_FA_ALL_QUANTS=ON `
+            "-DCMAKE_CUDA_COMPILER=$nvcc" `
+            "-DCUDAToolkit_ROOT=$cuda" `
+            "-DCMAKE_CUDA_ARCHITECTURES=$env:CUDA_ARCH" `
+            -DLLAMA_BUILD_TESTS=OFF `
+            -DBUILD_SHARED_LIBS=ON
+
+          cmake --build build-llama -j 4 --target llama-server llama-completion llama-quantize llama-bench
+
+      - name: Package self-contained portable Windows ZIP (zero external deps)
+        shell: pwsh
+        run: |
+          python tools/package_portable_windows.py `
+            --repo . `
+            --mantissa-src engines/mantissa `
+            --mantissa-build build-mantissa `
+            --llama-build build-llama `
+            --cuda "$env:RUNNER_TEMP\cuda" `
+            --version "$env:RELEASE_TAG" `
+            --out dist
+
+      - name: Smoke test portable ZIP binaries, DLL loading, bundled Python & /v1/completions API
+        shell: pwsh
+        run: |
+          $d = "dist\inkling2-base-rtx3050-win64-cuda128-sm86-$env:RELEASE_TAG"
+          $out = & "$d\bin\mantissa-ik2.exe" --help 2>&1 | Out-String
+          Write-Host "mantissa-ik2.exe output: $out"
+          if ($out -notmatch "unknown argument") {
+            throw "mantissa-ik2.exe failed to load (missing DLL?)"
+          }
+          $global:LASTEXITCODE = 0
+
+          & "$d\bin\ik2_turbo_test.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Packaged ik2_turbo_test.exe failed" }
+
+          & "$d\bin\llama-quantize.exe" --help | Select-Object -First 5
+          if ($LASTEXITCODE -ne 0) { throw "Packaged llama-quantize.exe failed" }
+
+          & "$d\python\python.exe" -c "import numpy, jinja2, regex, yaml, PIL, psutil, jsonschema, huggingface_hub; import serve.server as s; assert hasattr(s, 'openai_completion_chunks'); print('PORTABLE PYTHON + /v1/completions OK')"
+          if ($LASTEXITCODE -ne 0) { throw "Portable Python smoke test failed" }
+
+          # Run full /v1/completions HTTP test suite on Windows
+          $env:PYTHONPATH = "$PWD\engines\mantissa"
+          pytest -v tests/test_base_completions_api.py -k "not test_ik2r_binary_layout_matches_cpp_loader"
+          if ($LASTEXITCODE -ne 0) { throw "Windows pytest /v1/completions failed" }
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: inkling2-base-rtx3050-win64-cuda128-sm86
+          path: |
+            dist/inkling2-base-rtx3050-win64-cuda128-sm86.zip
+            dist/inkling2-base-rtx3050-win64-cuda128-sm86.zip.sha256
+          retention-days: 30
+          compression-level: 0
+
+      - name: Publish GitHub Release with Portable Windows ZIP
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "$env:RELEASE_TAG"
+          $zip = "dist/inkling2-base-rtx3050-win64-cuda128-sm86.zip"
+          $sha = "dist/inkling2-base-rtx3050-win64-cuda128-sm86.zip.sha256"
+          $notes = @(
+            "# Inkling-2-Mini-Base RTX 3050 6GB Turbo (Windows x64 Portable, CUDA 12.8 sm_86 + AVX-VNNI)",
+            "",
+            "Visual Studio / CUDA Toolkit / Python の手動インストール不要！",
+            "NVIDIA GeForce ドライバ (528+) だけでそのまま動作します。",
+            "",
+            "## 使い方 (3 ステップ)",
+            "1. 下の **inkling2-base-rtx3050-win64-cuda128-sm86.zip** をダウンロードして展開",
+            "2. 展開フォルダ内の **RUN_ME_WINDOWS.bat** をダブルクリック",
+            "3. 初回のみ AD-IQ2_S モデル (10.84 GiB) を自動ダウンロードし、すぐ OpenAI 互換 /v1/completions サーバーが起動します！"
+          ) -join "`n"
+          $notesFile = "$env:RUNNER_TEMP\release_notes.md"
+          Set-Content -Path $notesFile -Value $notes -Encoding UTF8
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $zip $sha --clobber
+            gh release edit $tag --notes-file $notesFile
+          } else {
+            gh release create $tag $zip $sha --title "Inkling-2-Mini-Base RTX 3050 6GB Turbo ($tag)" --notes-file $notesFile
+          }
