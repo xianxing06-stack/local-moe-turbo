@@ -112,7 +112,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build-llama/bin
-          key: llama-win64-cuda${{ env.CUDA_VERSION }}-sm${{ env.CUDA_ARCH }}-real-${{ hashFiles('configs/upstream_pins.json', 'patches/llama_cpp_inkling_turbo.patch') }}
+          key: llama-win64-cuda${{ env.CUDA_VERSION }}-sm${{ env.CUDA_ARCH }}-real-nonative-${{ hashFiles('configs/upstream_pins.json', 'patches/llama_cpp_inkling_turbo.patch') }}
 
       - name: Setup Python 3.12
         if: steps.cache-llama.outputs.cache-hit != 'true'
@@ -167,6 +167,7 @@ jobs:
           cmake -S engines/llama.cpp -B build-llama `
             -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
+            -DGGML_NATIVE=OFF `
             -DGGML_CUDA=ON `
             -DGGML_AVX2=ON `
             -DGGML_AVX_VNNI=ON `

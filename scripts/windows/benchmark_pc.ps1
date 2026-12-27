@@ -13,7 +13,7 @@ param(
     [string[]]$Profiles = @("balanced", "turbo"),
     [int]$GenTokens = 128,
     [int]$Context = 4096,
-    [int]$Threads = 6,
+    [int]$Threads = 8,
     [ValidateSet("en", "ja")]
     [string]$Lang = "en"
 )
@@ -71,8 +71,11 @@ foreach ($profName in $Profiles) {
     } else { 0 }
 
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     $output = & $Exe --model $modelPath --max-context $Context --chunk 512 --cache-gb "$($P.cache_gb)" --threads $Threads --eos "$($P.eos_token_id)" --tokens $PromptTokens --gen $GenTokens 2>&1
     $rc = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
     $sw.Stop()
 
     $outText = ($output | Out-String)

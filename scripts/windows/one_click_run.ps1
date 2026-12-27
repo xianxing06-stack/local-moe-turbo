@@ -15,7 +15,7 @@ param(
     [string]$Action = "",
     [int]$Port = 8080,
     [int]$Context = 8192,
-    [int]$Threads = 6,
+    [int]$Threads = 8,
     [switch]$MmapHost
 )
 
@@ -196,11 +196,15 @@ if ($Action -eq "server") {
     $enc = & $PyExe -c "import sys; sys.path.insert(0, r'$MantissaToolsDir'); import strata_tokenizer as ST; t = ST.Tokenizer.from_dir(r'$TokDir'); print(','.join(map(str, t.encode(sys.argv[1], parse_special=False))))" $userPrompt
     if ($LASTEXITCODE -ne 0 -or -not $enc) { throw "Failed to tokenize prompt." }
     Write-Host "`n[CLI] Generating 128 tokens with $Profile..." -ForegroundColor Cyan
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     & $MantissaExe --model $ModelPath --max-context $Context --chunk 512 --cache-gb $cacheGb --threads $Threads --eos $eos --tokens ($enc.Trim()) --gen 128
+    $ErrorActionPreference = $prevEap
     Read-Host "`nPress Enter to exit"
 } else {
     Write-Host "`n[BENCH] Running RTX 3050 6GB benchmark (128 tokens, profile=$Profile)..." -ForegroundColor Magenta
     $benchTokens = "371,151574,149879,150431,152612,809,11,153834,149910,167571,171493,149881,220,70070,20,11,160243,170127,149935,149891,149878,151765,11,150022,149891,149878,181428,149879,150527,34184,1739,156020,149910,151121,149880,150905,13,151373,149879,150114,150230,184226,163376,149884"
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     & $MantissaExe --model $ModelPath --max-context 4096 --chunk 512 --cache-gb $cacheGb --threads $Threads --eos $eos --tokens $benchTokens --gen 128
+    $ErrorActionPreference = $prevEap
     Read-Host "`nPress Enter to exit"
 }
