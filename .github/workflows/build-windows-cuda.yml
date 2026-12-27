@@ -343,24 +343,24 @@ jobs:
           $zip = "dist/inkling2-base-rtx3050-win64-cuda128-sm86.zip"
           $sha = "dist/inkling2-base-rtx3050-win64-cuda128-sm86.zip.sha256"
           $notes = @(
-            "# Inkling-2-Mini-Base RTX 3050 6GB Turbo (Windows x64 Portable, CUDA 12.8 sm_86 + AVX-VNNI)",
-            "",
-            "Visual Studio / CUDA Toolkit / Python の手動インストール不要！",
-            "NVIDIA GeForce ドライバ (528+) だけでそのまま動作します。",
-            "",
-            "## 含まれるもの (全バイナリ & トークナイザー検証済み)",
-            "- **Track A**: `mantissa-ik2.exe` (CUDA 12.8 sm_86 + Ampere IQ/Q2_0 MMA + AVX2/AVX-VNNI + CA-TopK + Loop-Core Cache), `ik2_cpu_test.exe`, `ik2_turbo_test.exe`",
-            "- **Track B**: `llama-server.exe`, `llama-completion.exe`, `llama-quantize.exe`, `llama-bench.exe` + 全 DLL (`ggml-cuda.dll`, `llama.dll`, `llama-*.dll`, `mtmd.dll`)",
-            "- **ランタイム同梱**: CUDA 12.8 DLL (`cublas64_12.dll`, `cublasLt64_12.dll`, `cudart64_12.dll`), MSVC ランタイム DLL, Embeddable Python 3.12.10 + 依存パッケージ, 抽出済み Inkling-2 Mantissa トークナイザー (`vocab.json` + `merges.txt`)",
-            "- **1 クリック起動**: `RUN_ME_WINDOWS.bat` (自動モデルダウンロード + OpenAI `/v1/completions` サーバー + 実機ベンチマーク)",
-            "",
-            "## 使い方 (3 ステップ)",
-            "1. 下の **inkling2-base-rtx3050-win64-cuda128-sm86.zip** をダウンロードして展開",
-            "2. 展開フォルダ内の **RUN_ME_WINDOWS.bat** をダブルクリック",
-            "3. 初回のみ `Inkling-2-Mini-Base-AD-IQ2_S.gguf` (10.84 GiB) を自動ダウンロードし、そのまま `http://127.0.0.1:8080/v1/completions` が起動します！"
+            '# Inkling-2-Mini-Base RTX 3050 6GB Turbo (Windows x64 Portable, CUDA 12.8 sm_86 + AVX-VNNI)',
+            '',
+            'Visual Studio / CUDA Toolkit / Python の手動インストール不要！',
+            'NVIDIA GeForce ドライバ (528+) だけでそのまま動作します。',
+            '',
+            '## 含まれるもの (全バイナリ・全 DLL 依存・トークナイザー・API 検証済み)',
+            '- **Track A**: `mantissa-ik2.exe` (CUDA 12.8 sm_86 + Ampere IQ/Q2_0 MMA + AVX2/AVX-VNNI + CA-TopK + Loop-Core Cache), `ik2_cpu_test.exe`, `ik2_turbo_test.exe`',
+            '- **Track B**: `llama-server.exe`, `llama-completion.exe`, `llama-quantize.exe`, `llama-bench.exe` + 全 DLL (`ggml-cuda.dll`, `llama.dll`, `llama-*.dll`, `mtmd.dll`, OpenSSL 3 DLL)',
+            '- **ランタイム同梱**: CUDA 12.8 DLL (`cublas64_12.dll`, `cublasLt64_12.dll`, `cudart64_12.dll`), MSVC / OpenMP ランタイム DLL, Embeddable Python 3.12.10 + 依存パッケージ, 抽出済み Inkling-2 Mantissa トークナイザー (`vocab.json` + `merges.txt`)',
+            '- **1 クリック起動**: `RUN_ME_WINDOWS.bat` (自動モデルダウンロード + OpenAI `/v1/completions` サーバー + 実機ベンチマーク)',
+            '',
+            '## 使い方 (3 ステップ)',
+            '1. 下の **inkling2-base-rtx3050-win64-cuda128-sm86.zip** をダウンロードして展開',
+            '2. 展開フォルダ内の **RUN_ME_WINDOWS.bat** をダブルクリック',
+            '3. 初回のみ `Inkling-2-Mini-Base-AD-IQ2_S.gguf` (10.84 GiB) を自動ダウンロードし、そのまま `http://127.0.0.1:8080/v1/completions` が起動します！'
           ) -join "`n"
           $notesFile = "$env:RUNNER_TEMP\release_notes.md"
-          Set-Content -Path $notesFile -Value $notes -Encoding UTF8
+          [System.IO.File]::WriteAllText($notesFile, $notes, (New-Object System.Text.UTF8Encoding $false))
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $zip $sha --clobber
