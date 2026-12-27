@@ -252,9 +252,16 @@
       "model_repo": "ggml-org/gemma-4-26B-A4B-GGUF",
       "source_file": "gemma-4-26B-A4B-Q8_0.gguf",
       "model_file": "gemma-4-26B-A4B-Base-UD-IQ3_XXS.gguf",
-      "size_gib": 10.6,
+      "size_gib": 10.63,
       "default_context": 4096,
       "default_threads": 8,
+      "empirical_rtx3050_metrics": {
+        "measured_en_tok_s_c2400_sh05": 31.06,
+        "measured_ja_tok_s_c2400_sh05": 32.99,
+        "measured_ja_tok_s_c2200_sh035": 33.52,
+        "measured_code_tok_s_c2400_sh05": 29.83,
+        "bpw": 3.6145
+      },
       "quantizer": "tools/quantize_gemma4_base_iq3xxs.ps1 -DownloadQ8",
       "launcher": "scripts/windows/launch_gemma4_26b_a4b.ps1 -Variant base"
     }

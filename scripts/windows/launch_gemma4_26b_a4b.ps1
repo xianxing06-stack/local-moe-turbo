@@ -85,9 +85,10 @@ $args = @(
     "-ctv", "q8_0"
 )
 
-# Empirically calibrated RTX 3050 6GB defaults: 2200 MiB (no MTP -> 30.0 EN / 33.3 JA tok/s),
-# 1700 MiB (with 0.43 GiB MTP -> 27.4 EN / 35.9 JA tok/s), cpu-share 0.5.
-$effCache = if ($MoeCacheMib -gt 0) { $MoeCacheMib } elseif ($Variant -eq "it" -and $UseMtp) { 1700 } else { 2200 }
+# Empirically calibrated RTX 3050 6GB defaults:
+#   - No MTP (Base & IT): 2400 MiB, cpu-share 0.5 -> Base 31.1 EN / 33.0 JA / 29.8 Code tok/s
+#   - IT + MTP (0.43 GiB): 1700 MiB, cpu-share 0.5 -> IT 27.4 EN / 35.9 JA tok/s
+$effCache = if ($MoeCacheMib -gt 0) { $MoeCacheMib } elseif ($Variant -eq "it" -and $UseMtp) { 1700 } else { 2400 }
 $args += @("-cmoe", "--moe-cache-mib", "$effCache", "--moe-cache-cpu-share", "$CpuShare")
 
 if ($Variant -eq "it" -and $UseMtp -and (Test-Path $MtpPath)) {
