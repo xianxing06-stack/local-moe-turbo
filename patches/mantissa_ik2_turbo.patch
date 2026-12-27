@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index bd4a62c..67346ae 100644
+index bd4a62c1..67346aec 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -1,4 +1,4 @@
@@ -78,7 +78,7 @@ index bd4a62c..67346ae 100644
      target_link_libraries(mantissa-ik2 PRIVATE ik2_kernels ${_strata_gpu_blas_target} Threads::Threads ${CMAKE_DL_LIBS})
 diff --git a/docs/inkling2-mini/ik2-mini-base-rtx3050-6gb.json b/docs/inkling2-mini/ik2-mini-base-rtx3050-6gb.json
 new file mode 100644
-index 0000000..b9216ce
+index 00000000..b9216ce0
 --- /dev/null
 +++ b/docs/inkling2-mini/ik2-mini-base-rtx3050-6gb.json
 @@ -0,0 +1,43 @@
@@ -126,7 +126,7 @@ index 0000000..b9216ce
 + "model_name": "inkling-2-mini-base"
 +}
 diff --git a/serve/server.py b/serve/server.py
-index 35a60d0..d8f1eb9 100644
+index 35a60d00..d8f1eb9e 100644
 --- a/serve/server.py
 +++ b/serve/server.py
 @@ -4911,7 +4911,7 @@ class Service:
@@ -423,7 +423,7 @@ index 35a60d0..d8f1eb9 100644
            f"{', API key required' if svc.api_key else ''})", flush=True)
      print(f"       open http://{here}:{a.port}/ in a browser to chat; close this window to stop the model", flush=True)
 diff --git a/src/ik2/ik2_cpu.cpp b/src/ik2/ik2_cpu.cpp
-index e1e4f57..d6bfeb4 100644
+index e1e4f577..d6bfeb43 100644
 --- a/src/ik2/ik2_cpu.cpp
 +++ b/src/ik2/ik2_cpu.cpp
 @@ -1,6 +1,17 @@
@@ -1561,7 +1561,7 @@ index e1e4f57..d6bfeb4 100644
          done_chunks_.fetch_add(1, std::memory_order_acq_rel);
      }
 diff --git a/src/ik2/ik2_cpu.hpp b/src/ik2/ik2_cpu.hpp
-index 861196a..4acca0b 100644
+index 861196aa..4acca0b4 100644
 --- a/src/ik2/ik2_cpu.hpp
 +++ b/src/ik2/ik2_cpu.hpp
 @@ -1,8 +1,9 @@
@@ -1680,7 +1680,7 @@ index 861196a..4acca0b 100644
  
  }  // namespace ik2::cpu
 diff --git a/src/ik2/ik2_cpu_avx2.cpp b/src/ik2/ik2_cpu_avx2.cpp
-index 297c210..b81d0cb 100644
+index 297c2108..b81d0cb4 100644
 --- a/src/ik2/ik2_cpu_avx2.cpp
 +++ b/src/ik2/ik2_cpu_avx2.cpp
 @@ -317,4 +317,80 @@ void glu(const float* g, const float* u, int n, float sg, float su, float gcap,
@@ -1765,7 +1765,7 @@ index 297c210..b81d0cb 100644
 +
  }  // namespace ik2::cpu::avx2
 diff --git a/src/ik2/ik2_kernels.cu b/src/ik2/ik2_kernels.cu
-index 34253a6..e30ddb8 100644
+index 34253a61..02d04bc1 100644
 --- a/src/ik2/ik2_kernels.cu
 +++ b/src/ik2/ik2_kernels.cu
 @@ -2810,6 +2810,452 @@ experts_mma_kernel(const uint8_t* const* __restrict__ blob, size_t off, int C, i
@@ -2221,7 +2221,57 @@ index 34253a6..e30ddb8 100644
  template <int WARPS, int ROWS>
  __global__ void experts_gate_up_kernel(const uint8_t* const* blob, const int* tok, int ty_gate, int ty_up, size_t eb0,
                                         const float* x, int C, int F, size_t rb_gate, size_t rb_up, float* gu) {
-@@ -5971,6 +6417,103 @@ void experts_down_mma(const uint8_t* const* blob, int S, size_t off_down, const
+@@ -3797,6 +4243,49 @@ __global__ void decode_q8p_f16_kernel(const int8_t* __restrict__ q, const uint16
+     if (i < n) out[i] = f2h(h2f(d[i >> 5]) * (float) q[i]);
+ }
+ 
++template <int WARPS, int StaticK = 0>
++__global__ void mv_q4p_kernel(const uint32_t* __restrict__ q4, const uint32_t* __restrict__ dm, int N, int runtime_k,
++                              const float* __restrict__ x, float* y, MvConv c0, MvConv c1, MvAlt a0, MvAlt a1) {
++    const int K = StaticK ? StaticK : runtime_k;
++    const int row = blockIdx.x * WARPS + (threadIdx.x >> 5), lane = threadIdx.x & 31;
++    if (row >= N) return;
++    const uint32_t* qr = q4 + (size_t) row * (K >> 3);
++    const uint32_t* dmr = dm + (size_t) row * (K >> 5);
++    const float4* x4 = (const float4*) ((unsigned) (row - a0.r0) < (unsigned) a0.n   ? a0.x
++                                        : (unsigned) (row - a1.r0) < (unsigned) a1.n ? a1.x
++                                                                                     : x);
++    float acc = 0.0f;
++#pragma unroll 4
++    for (int it = 0, n_it = K >> 8; it < n_it; ++it) {
++        const uint32_t w = __ldg(qr + it * 32 + lane);
++        const float4 x0 = __ldg(x4 + it * 64 + lane * 2);
++        const float4 x1 = __ldg(x4 + it * 64 + lane * 2 + 1);
++        const uint32_t dmp = __ldg(dmr + it * 8 + (lane >> 2));
++        const float dv = h2f((uint16_t) (dmp & 0xFFFFu));
++        const float mv = h2f((uint16_t) (dmp >> 16));
++        const float qsum = (float) (w & 15u) * x0.x + (float) ((w >> 4) & 15u) * x0.y +
++                           (float) ((w >> 8) & 15u) * x0.z + (float) ((w >> 12) & 15u) * x0.w +
++                           (float) ((w >> 16) & 15u) * x1.x + (float) ((w >> 20) & 15u) * x1.y +
++                           (float) ((w >> 24) & 15u) * x1.z + (float) (w >> 28) * x1.w;
++        const float xsum = (x0.x + x0.y + x0.z + x0.w) + (x1.x + x1.y + x1.z + x1.w);
++        acc += dv * qsum + mv * xsum;
++    }
++    acc = wsum(acc);
++    if (lane == 0 && !mv_conv_row(c0, row, acc) && !mv_conv_row(c1, row, acc)) y[row] = acc;
++}
++__global__ void decode_q4p_f16_kernel(const uint32_t* __restrict__ q4, const uint32_t* __restrict__ dm, size_t n,
++                                      uint16_t* __restrict__ out) {
++    const size_t i = (size_t) blockIdx.x * blockDim.x + threadIdx.x;
++    if (i < n) {
++        const uint32_t w = __ldg(q4 + (i >> 3));
++        const uint32_t nib = (w >> ((i & 7) * 4)) & 15u;
++        const uint32_t dmp = __ldg(dm + (i >> 5));
++        const float dv = h2f((uint16_t) (dmp & 0xFFFFu));
++        const float mv = h2f((uint16_t) (dmp >> 16));
++        out[i] = f2h(dv * (float) nib + mv);
++    }
++}
++
+ // the routed slots' tables from the picks, on the device: slot i's expert e = top[i] - its blocks, its token, its
+ // scales; wt = the route weight times down's scale
+ __global__ void route_gather_kernel(const int* __restrict__ top, const float* __restrict__ w,
+@@ -5971,6 +6460,103 @@ void experts_down_mma(const uint8_t* const* blob, int S, size_t off_down, const
      launch_experts_mma<false>(blob, S, off_down, h, F, C, F, nullptr, nullptr, 0.0f, 0.0f, nullptr, y, s);
      check("experts_down_mma");
  }
@@ -2325,8 +2375,39 @@ index 34253a6..e30ddb8 100644
  void experts_gate_up(const uint8_t* const* blob, const int* tok, int S, int ty_gate, int ty_up, size_t eb0,
                       const float* x, int C, int F, float* gu, cudaStream_t s) {
      if (S <= 0) return;
+@@ -6195,6 +6781,30 @@ void decode_q8p_f16(const int8_t* q, const uint16_t* d, size_t n, uint16_t* out,
+     decode_q8p_f16_kernel<<<grid(n), kBlk, 0, s>>>(q, d, n, out);
+     check("decode_q8p_f16");
+ }
++void mv_q4p_conv(const uint32_t* q4, const uint32_t* dm, int N, int K, const float* x, float* y, const MvConv& c0,
++                 const MvConv& c1, cudaStream_t s, const MvAlt& a0, const MvAlt& a1) {
++    if (N <= 0) return;
++    if (K % 256 || (((uintptr_t) q4 | (uintptr_t) dm) & 3) ||
++        (((uintptr_t) x | (uintptr_t) a0.x | (uintptr_t) a1.x) & 15)) {
++        std::fprintf(stderr, "ik2::k::mv_q4p: K %d, or q / x not aligned\n", K);
++        std::abort();
++    }
++    if (K == 2304)
++        mv_q4p_kernel<4, 2304><<<(unsigned) ((N + 3) / 4), 128, 0, s>>>(q4, dm, N, K, x, y, c0, c1, a0, a1);
++    else if (K == 3072)
++        mv_q4p_kernel<4, 3072><<<(unsigned) ((N + 3) / 4), 128, 0, s>>>(q4, dm, N, K, x, y, c0, c1, a0, a1);
++    else
++        mv_q4p_kernel<4><<<(unsigned) ((N + 3) / 4), 128, 0, s>>>(q4, dm, N, K, x, y, c0, c1, a0, a1);
++    check("mv_q4p");
++}
++void mv_q4p(const uint32_t* q4, const uint32_t* dm, int N, int K, const float* x, float* y, cudaStream_t s) {
++    mv_q4p_conv(q4, dm, N, K, x, y, MvConv{}, MvConv{}, s);
++}
++void decode_q4p_f16(const uint32_t* q4, const uint32_t* dm, size_t n, uint16_t* out, cudaStream_t s) {
++    if (!n) return;
++    decode_q4p_f16_kernel<<<grid(n), kBlk, 0, s>>>(q4, dm, n, out);
++    check("decode_q4p_f16");
++}
+ 
+ void mv_f16(const uint16_t* W, int N, int K, const float* x, float* y, cudaStream_t s) {
+     if (N <= 0) return;
 diff --git a/src/ik2/ik2_kernels.cuh b/src/ik2/ik2_kernels.cuh
-index 0fc9a48..2d35436 100644
+index 0fc9a483..9589b5b1 100644
 --- a/src/ik2/ik2_kernels.cuh
 +++ b/src/ik2/ik2_kernels.cuh
 @@ -187,6 +187,25 @@ void experts_gate_up_swiglu_mma(const uint8_t* const* blob, int S, size_t eb0, c
@@ -2355,8 +2436,21 @@ index 0fc9a48..2d35436 100644
  void experts_down(const uint8_t* const* blob, int S, int ty_down, size_t off_down, const uint16_t* h, int C, int F,
                    float* y, cudaStream_t s);
  
+@@ -291,6 +310,12 @@ void q8_tile(const int8_t* q, const uint16_t* d, int N, int K, const uint16_t* x
+ void mv_q8p_conv(const int8_t* q, const uint16_t* d, int N, int K, const float* x, float* y, const MvConv& c0,
+                  const MvConv& c1, cudaStream_t s, const MvAlt& a0 = MvAlt{}, const MvAlt& a1 = MvAlt{});
+ void decode_q8p_f16(const int8_t* q, const uint16_t* d, size_t n, uint16_t* out, cudaStream_t s);
++/// y [N] = W [N][K] . x [K] for a Q4_1 matrix kept planar: q4 [N][K / 8] uint32 (8 unsigned nibbles a word, low bits
++/// first), dm [N][K / 32] uint32 (low FP16 d, high FP16 m; value = d * nibble + m).  K a multiple of 256.
++void mv_q4p_conv(const uint32_t* q4, const uint32_t* dm, int N, int K, const float* x, float* y, const MvConv& c0,
++                 const MvConv& c1, cudaStream_t s, const MvAlt& a0 = MvAlt{}, const MvAlt& a1 = MvAlt{});
++void mv_q4p(const uint32_t* q4, const uint32_t* dm, int N, int K, const float* x, float* y, cudaStream_t s);
++void decode_q4p_f16(const uint32_t* q4, const uint32_t* dm, size_t n, uint16_t* out, cudaStream_t s);
+ /// y [N] = W [N][K] . x [K] for a small dense matrix kept in FP16 (the sinks, a full layer's dynamic taps, the
+ /// router): F32 sums, a warp a row.
+ void mv_f16(const uint16_t* W, int N, int K, const float* x, float* y, cudaStream_t s);
 diff --git a/src/ik2/ik2_main.cu b/src/ik2/ik2_main.cu
-index 9c7cbb4..0c8a16c 100644
+index 9c7cbb44..99cf2d12 100644
 --- a/src/ik2/ik2_main.cu
 +++ b/src/ik2/ik2_main.cu
 @@ -24,6 +24,7 @@
@@ -2367,7 +2461,81 @@ index 9c7cbb4..0c8a16c 100644
  #include "strata/artifact/gguf_reader.hpp"
  #include "strata/artifact/hadamard.hpp"
  #include "strata/platform/env_alias.hpp"   // (a MAYA_X setting from before the rename counts as MANTISSA_X)
-@@ -663,6 +664,12 @@ double g_t_up = 0.36e-3;   // seconds an expert: the pool's (measured as it runs
+@@ -515,6 +516,64 @@ float bf16_to_f32(uint16_t b) {
+     std::memcpy(&f, &u, 4);
+     return f;
+ }
++inline float ik2_f16_to_f32(uint16_t h) {
++    const uint32_t s = (uint32_t) (h >> 15) & 1u;
++    const uint32_t e = (uint32_t) (h >> 10) & 0x1Fu;
++    const uint32_t m = (uint32_t) h & 0x3FFu;
++    uint32_t out;
++    if (e == 0) {
++        if (m == 0) {
++            out = s << 31;
++        } else {
++            uint32_t mm = m;
++            int exp = 127 - 15 + 1;
++            while (!(mm & 0x400u)) {
++                mm <<= 1;
++                --exp;
++            }
++            mm &= 0x3FFu;
++            out = (s << 31) | ((uint32_t) exp << 23) | (mm << 13);
++        }
++    } else if (e == 31) {
++        out = (s << 31) | 0x7F800000u | (m << 13);
++    } else {
++        out = (s << 31) | ((e - 15 + 127) << 23) | (m << 13);
++    }
++    float f;
++    std::memcpy(&f, &out, 4);
++    return f;
++}
++inline uint16_t ik2_f32_to_f16(float f) {
++    uint32_t u;
++    std::memcpy(&u, &f, 4);
++    const uint32_t s = (u >> 16) & 0x8000u;
++    uint32_t e = (u >> 23) & 0xFFu;
++    uint32_t m = u & 0x7FFFFFu;
++    if (e == 0xFFu) return (uint16_t) (s | 0x7C00u | (m >> 13));
++    int exp = (int) e - 127 + 15;
++    if (exp >= 31) return (uint16_t) (s | 0x7C00u);
++    if (exp <= 0) {
++        if (exp < -10) return (uint16_t) s;
++        m |= 0x800000u;
++        const int shift = 14 - exp;
++        const uint32_t half = 1u << (shift - 1);
++        const uint32_t rem = m & ((1u << shift) - 1u);
++        uint32_t mm = m >> shift;
++        if (rem > half || (rem == half && (mm & 1u))) ++mm;
++        return (uint16_t) (s | mm);
++    }
++    const uint32_t rem = m & 0x1FFFu;
++    uint32_t mm = m >> 13;
++    if (rem > 0x1000u || (rem == 0x1000u && (mm & 1u))) {
++        ++mm;
++        if (mm == 0x400u) {
++            mm = 0;
++            ++exp;
++        }
++    }
++    if (exp >= 31) return (uint16_t) (s | 0x7C00u);
++    return (uint16_t) (s | ((uint32_t) exp << 10) | mm);
++}
+ 
+ // ---- the model
+ 
+@@ -533,6 +592,8 @@ struct Mat {
+     //  blocks' FP16 scales [N][K / 32] - which a warp reads 128 values an instruction; raw is then null)
+     int8_t* q8 = nullptr;
+     uint16_t* q8d = nullptr;
++    uint32_t* q4 = nullptr;     // IK2_DENSE=q4/q4all: planar Q4_1 nibbles [N][K / 8] words (8 nibbles a word)
++    uint32_t* q4dm = nullptr;   // ... and [N][K / 32] words (low FP16 d, high FP16 m)
+     uint8_t* raw = nullptr;     // IK2_DENSE=q8: the blocks, one token's products straight over them
+     uint16_t* f16 = nullptr;    // else (the default): an FP16 copy, every product a cuBLAS GEMM - measured faster on an
+     int type = 0, N = 0, K = 0; // RTX PRO 6000 (16 against 21 ms a token), for 4 GiB more VRAM
+@@ -663,6 +724,12 @@ double g_t_up = 0.36e-3;   // seconds an expert: the pool's (measured as it runs
  uint64_t g_n_cpu = 0, g_n_wait = 0;
  double g_cpu_busy = 0;   // the CPU lane's batches: their time in all, how many
  long g_cpu_batches = 0;
@@ -2380,7 +2548,180 @@ index 9c7cbb4..0c8a16c 100644
  bool g_lazy_cpu = false;   // IK2_LAZY_CPU=1: an expert still arriving from a lazy copy computed on the CPU
  int g_lazy_max = 0, g_lazy_per = 0;   // IK2_LAZY_MAX, IK2_LAZY_PER: lazy batches in flight, lazy copies a call (0: any)
  constexpr int kRing = 256;
-@@ -1209,7 +1216,7 @@ void read_into_strided(const std::string& path, uint64_t off, int n_exp, size_t
+@@ -822,6 +889,14 @@ uint8_t* g_stage = nullptr;   // a raw tensor on its way to its FP16 decode
+ size_t g_stage_bytes = 0;
+ 
+ bool g_dense_q8 = false;
++bool g_dense_q4 = false, g_dense_q4_head = false;
++void parse_dense_env() {
++    const char* d = getenv("IK2_DENSE");
++    const std::string v = d ? d : "";
++    g_dense_q8 = v == "q8" || v == "q4" || v == "q4all";
++    g_dense_q4 = v == "q4" || v == "q4all";
++    g_dense_q4_head = v == "q4all";
++}
+ // IK2_DENSE_MV=1: keep a layer's dense matrices as planar Q8_0 (int8 values + FP16 block scales) *as well as* the
+ // FP16 copy, and take a token's product over the planar form (k::mv_q8p, a warp a row) instead of a hipBLAS f16
+ // GEMM.  A Q8_0 matrix is 34 / 32 = 1.0625 bytes a value against FP16's 2, so at T = 1 - where the GEMM's macro tile
+@@ -834,10 +909,63 @@ bool g_dense_mv = false;
+ // layer 0's attention output already moves 7 of 48 tokens' experts.  The full layers' cache is 32 KB a token in FP16.
+ bool g_kv_fp8 = false;
+ 
++// IK2_DENSE=q4/q4all: each Q8_0 32-value block re-encoded to Q4_1 (value = d * nibble + m, d and m FP16), planar:
++// q4 [N][K / 8] uint32 (8 nibbles a word) and dm [N][K / 32] uint32 (low 16 bits d, high 16 bits m).
++bool upload_planar_q4(Mat& m, const std::vector<const uint8_t*>& parts, const std::vector<size_t>& part_values) {
++    if (m.type != k::kQ8_0 || m.K % 256) return false;
++    size_t n = 0;
++    for (size_t v : part_values) {
++        if (v % 32) return false;
++        n += v;
++    }
++    if (n % 256) return false;
++    std::vector<uint32_t> q4(n / 8, 0);
++    std::vector<uint32_t> dm(n / 32, 0);
++    size_t b = 0;
++    for (size_t i = 0; i < parts.size(); ++i) {
++        const uint8_t* p = parts[i];
++        for (size_t j = 0; j < part_values[i] / 32; ++j, ++b, p += 34) {
++            uint16_t dh;
++            std::memcpy(&dh, p, 2);
++            const float d = ik2_f16_to_f32(dh);
++            const int8_t* q = (const int8_t*) (p + 2);
++            float vals[32];
++            for (int t = 0; t < 32; ++t) vals[t] = d * (float) q[t];
++            float vmin = vals[0], vmax = vals[0];
++            for (int t = 1; t < 32; ++t) {
++                if (vals[t] < vmin) vmin = vals[t];
++                if (vals[t] > vmax) vmax = vals[t];
++            }
++            const uint16_t mh = ik2_f32_to_f16(vmin);
++            const uint16_t d4h = ik2_f32_to_f16((vmax - vmin) / 15.0f);
++            dm[b] = (uint32_t) d4h | ((uint32_t) mh << 16);
++            const float mf = ik2_f16_to_f32(mh);
++            const float df = ik2_f16_to_f32(d4h);
++            for (int t = 0; t < 32; ++t) {
++                int nib = 0;
++                if (df > 0.0f) {
++                    nib = (int) std::lround((double) ((vals[t] - mf) / df));
++                    if (nib < 0) nib = 0;
++                    else if (nib > 15) nib = 15;
++                }
++                const size_t elem = b * 32 + (size_t) t;
++                q4[elem >> 3] |= (uint32_t) nib << ((elem & 7) * 4);
++            }
++        }
++    }
++    m.q4 = dalloc<uint32_t>(q4.size());
++    m.q4dm = dalloc<uint32_t>(dm.size());
++    CU(cudaMemcpy(m.q4, q4.data(), q4.size() * 4, cudaMemcpyHostToDevice));
++    CU(cudaMemcpy(m.q4dm, dm.data(), dm.size() * 4, cudaMemcpyHostToDevice));
++    return true;
++}
++
+ // Q8_0 blocks (2 bytes of FP16 scale, 32 int8 values) taken apart into m.q8 / m.q8d on the device; false if the
+ // matrix cannot be kept so (another type, or K not a multiple of 128)
+-bool upload_planar(Mat& m, const std::vector<const uint8_t*>& parts, const std::vector<size_t>& part_values) {
++bool upload_planar(Mat& m, const std::vector<const uint8_t*>& parts, const std::vector<size_t>& part_values,
++                   bool allow_q4 = true) {
+     if (m.type != k::kQ8_0 || m.K % 128) return false;
++    if (allow_q4 && g_dense_q4 && m.K % 256 == 0 && upload_planar_q4(m, parts, part_values)) return true;
+     size_t n = 0;
+     for (size_t v : part_values) n += v;
+     std::vector<int8_t> q(n);
+@@ -861,13 +989,14 @@ bool upload_planar(Mat& m, const std::vector<const uint8_t*>& parts, const std::
+ // are the planar GEMV.  Built from the blocks the matrix itself holds, so the GGUF is still read once; call it after
+ // upload_planar / try_load_fused_raw, never instead of them.
+ void add_f16_shadow(Mat& m) {
+-    if (m.f16 || !(m.q8 || m.raw)) return;
++    if (m.f16 || !(m.q4 || m.q8 || m.raw)) return;
+     m.f16 = dalloc<uint16_t>((size_t) m.N * m.K);
+-    if (m.q8) k::decode_q8p_f16(m.q8, m.q8d, (size_t) m.N * m.K, m.f16, g_s);
++    if (m.q4) k::decode_q4p_f16(m.q4, m.q4dm, (size_t) m.N * m.K, m.f16, g_s);
++    else if (m.q8) k::decode_q8p_f16(m.q8, m.q8d, (size_t) m.N * m.K, m.f16, g_s);
+     else k::decode_f16(m.type, m.raw, (size_t) m.N * m.K, m.f16, g_s);
+ }
+ 
+-Mat load_mat(const Shards& S, const std::string& n, int N, int Kd) {
++Mat load_mat(const Shards& S, const std::string& n, int N, int Kd, bool allow_q4 = true) {
+     const auto* t = S.info(n);
+     if (!t) die("no tensor " + n);
+     if (t->elements() != (uint64_t) N * Kd) die(n + ": " + std::to_string(t->elements()) + " values");
+@@ -877,7 +1006,7 @@ Mat load_mat(const Shards& S, const std::string& n, int N, int Kd) {
+     m.type = (int) t->type, m.N = N, m.K = Kd;
+     const size_t nb = tensor_bytes(*t);
+     if (g_dense_q8) {
+-        if (upload_planar(m, {S.data(n)}, {(size_t) N * Kd})) return m;
++        if (upload_planar(m, {S.data(n)}, {(size_t) N * Kd}, allow_q4)) return m;
+         m.raw = dalloc<uint8_t>(nb);
+         CU(cudaMemcpy(m.raw, S.data(n), nb, cudaMemcpyHostToDevice));
+         return m;
+@@ -993,7 +1122,7 @@ Mat load_fused_f16(const Shards& S, const std::vector<MatPart>& parts, int Kd) {
+     return m;
+ }
+ 
+-bool try_load_fused_raw(const Shards& S, const std::vector<MatPart>& parts, int Kd, Mat& out) {
++bool try_load_fused_raw(const Shards& S, const std::vector<MatPart>& parts, int Kd, Mat& out, bool allow_q4 = true) {
+     int ty = -1, N_tot = 0;
+     size_t nb_tot = 0;
+     for (const auto& pt : parts) {
+@@ -1016,7 +1145,7 @@ bool try_load_fused_raw(const Shards& S, const std::vector<MatPart>& parts, int
+         std::vector<const uint8_t*> ps;
+         std::vector<size_t> vs;
+         for (const auto& pt : parts) ps.push_back(S.data(pt.name)), vs.push_back((size_t) pt.N * Kd);
+-        if (upload_planar(out, ps, vs)) return true;
++        if (upload_planar(out, ps, vs, allow_q4)) return true;
+     }
+     out.raw = dalloc<uint8_t>(nb_tot);
+     size_t off = 0;
+@@ -1030,12 +1159,17 @@ bool try_load_fused_raw(const Shards& S, const std::vector<MatPart>& parts, int
+ 
+ // one token's product over a dense matrix kept as the GGUF's blocks, or planar
+ void mv1(const Mat& m, const float* x, float* y) {
+-    if (m.q8) k::mv_q8p(m.q8, m.q8d, m.N, m.K, x, y, g_s);
++    if (m.q4) k::mv_q4p(m.q4, m.q4dm, m.N, m.K, x, y, g_s);
++    else if (m.q8) k::mv_q8p(m.q8, m.q8d, m.N, m.K, x, y, g_s);
+     else k::mv_blocks(m.type, m.raw, m.N, m.K, x, y, g_s);
+ }
+ // ... with up to two short convs on its rows: the planar Q8 product has them as its epilogue (a launch less each;
+ // those rows of y are then not written), any other matrix gets the product and then the convs
+ void mv1c(const Mat& m, const float* x, float* y, const k::MvConv& c0, const k::MvConv& c1 = k::MvConv{}) {
++    if (m.q4) {
++        k::mv_q4p_conv(m.q4, m.q4dm, m.N, m.K, x, y, c0, c1, g_s);
++        return;
++    }
+     if (m.q8) {
+         k::mv_q8p_conv(m.q8, m.q8d, m.N, m.K, x, y, c0, c1, g_s);
+         return;
+@@ -1055,11 +1189,16 @@ void matmul(const Mat& m, const float* x32, const uint16_t* x16, int T, float* Y
+         gemm16(m.f16, m.N, m.K, x16, T, Y, ldy);
+         return;
+     }
+-    if (m.q8 && T >= 4 && (size_t)m.N * m.K > g_w16_n && g_w16_n >= (size_t)m.K) {
++    if ((m.q4 || m.q8) && T >= 4 && (size_t)m.N * m.K > g_w16_n && g_w16_n >= (size_t)m.K) {
+         const int rows = (int)(g_w16_n / m.K);
+         for (int r = 0; r < m.N; r += rows) {
+             const int n = std::min(rows, m.N - r);
+-            k::decode_q8p_f16(m.q8 + (size_t)r * m.K, m.q8d + (size_t)r * (m.K / 32), (size_t)n * m.K, g_w16, g_s);
++            if (m.q4)
++                k::decode_q4p_f16(m.q4 + (size_t)r * (m.K >> 3), m.q4dm + (size_t)r * (m.K >> 5), (size_t)n * m.K,
++                                  g_w16, g_s);
++            else
++                k::decode_q8p_f16(m.q8 + (size_t)r * m.K, m.q8d + (size_t)r * (m.K / 32), (size_t)n * m.K, g_w16,
++                                  g_s);
+             gemm16(g_w16, n, m.K, x16, T, Y + r, ldy);
+         }
+         return;
+@@ -1068,7 +1207,8 @@ void matmul(const Mat& m, const float* x32, const uint16_t* x16, int T, float* Y
+         for (int t = 0; t < T; ++t) mv1(m, x32 + (size_t) t * m.K, Y + (size_t) t * ldy);
+         return;
+     }
+-    if (m.q8) k::decode_q8p_f16(m.q8, m.q8d, (size_t) m.N * m.K, g_w16, g_s);
++    if (m.q4) k::decode_q4p_f16(m.q4, m.q4dm, (size_t) m.N * m.K, g_w16, g_s);
++    else if (m.q8) k::decode_q8p_f16(m.q8, m.q8d, (size_t) m.N * m.K, g_w16, g_s);
+     else k::decode_f16(m.type, m.raw, (size_t) m.N * m.K, g_w16, g_s);
+     gemm16(g_w16, m.N, m.K, x16, T, Y, ldy);
+ }
+@@ -1209,7 +1349,7 @@ void read_into_strided(const std::string& path, uint64_t off, int n_exp, size_t
  // ---- the expert cache in VRAM: per-size-class pools, O(1) S3-FIFO with ghost history
  
  struct ExpertCache {
@@ -2389,7 +2730,21 @@ index 9c7cbb4..0c8a16c 100644
      // The fewest slots a pool may have where the budget cannot give each pool a layer's experts (a 4 GB card): a token's
      // picks twice (2 x 8) and 16.  Such a pool runs a prompt's layer in groups of experts (run_prefill_moe), and the
      // CPU lane takes a token's misses.
-@@ -1274,7 +1281,7 @@ struct ExpertCache {
+@@ -1248,6 +1388,13 @@ struct ExpertCache {
+     int core0 = 0, core1 = 0;   // looped core [core0, core1): evict_scan keeps these ahead of non-looped layers
+     uint64_t tick = 0, hits = 0, misses = 0, bytes_up = 0;
+     double t_up = 0;
++    // IK2_HOST=mmap: a 4-slot pinned staging ring so pageable host blocks reach the GPU as one async copy an expert
++    static constexpr int kCopyStageSlots = 4;
++    uint8_t* copy_stage_buf = nullptr;
++    size_t copy_stage_sb = 0;
++    cudaEvent_t copy_stage_ev[kCopyStageSlots] = {};
++    bool copy_stage_busy[kCopyStageSlots] = {};
++    int copy_stage_head = 0;
+ 
+     static void push_back(Pool& P, int q, int s) {
+         P.qid[s] = (uint8_t) q;
+@@ -1274,7 +1421,7 @@ struct ExpertCache {
          --sz;
          return s;
      }
@@ -2398,7 +2753,7 @@ index 9c7cbb4..0c8a16c 100644
          const int n = P.prob_sz;
          for (int i = 0; i < n; ++i) {
              const int s = pop_front(P, 1);
-@@ -1291,7 +1298,11 @@ struct ExpertCache {
+@@ -1291,7 +1438,11 @@ struct ExpertCache {
                  }
              }
              if (P.freq[s] > 0) {
@@ -2411,7 +2766,7 @@ index 9c7cbb4..0c8a16c 100644
                  push_back(P, 2, s);
                  continue;
              }
-@@ -1374,13 +1385,13 @@ struct ExpertCache {
+@@ -1374,13 +1525,13 @@ struct ExpertCache {
              bool saw_busy_lazy = false;
              int s = -1;
              if (P.prob_sz > P.prob_cap || P.main_sz == 0) {
@@ -2427,7 +2782,7 @@ index 9c7cbb4..0c8a16c 100644
                      if (s < 0 && P.main_sz > prev_main) s = evict_from_main(P, t, saw_busy_lazy);
                  }
              }
-@@ -1555,7 +1566,7 @@ struct ExpertCache {
+@@ -1555,7 +1706,7 @@ struct ExpertCache {
              const int s = loc[idx];
              ++hits;
              P.used[s] = t;
@@ -2436,7 +2791,7 @@ index 9c7cbb4..0c8a16c 100644
              last_handle = (p << 20) | s;
              return P.addr[s];
          }
-@@ -1572,7 +1583,7 @@ struct ExpertCache {
+@@ -1572,7 +1723,7 @@ struct ExpertCache {
          P.owner[best] = idx;
          P.used[best] = t;
          P.sseq[best] = 0;
@@ -2445,7 +2800,77 @@ index 9c7cbb4..0c8a16c 100644
          push_back(P, is_ghost ? 2 : 1, best);
          loc[idx] = best;
          last_handle = (p << 20) | best;
-@@ -2816,6 +2827,7 @@ struct TgState {
+@@ -1712,18 +1863,48 @@ struct ExpertCache {
+         return b;
+     }
+     bool has(int l, int e) const { return loc[l * E + e] >= 0; }
++    void ensure_copy_stage(size_t sb) {
++        if (!copy_stage_ev[0]) {
++            for (int i = 0; i < kCopyStageSlots; ++i) {
++                CU(cudaEventCreateWithFlags(&copy_stage_ev[i], cudaEventDisableTiming));
++                copy_stage_busy[i] = false;
++            }
++        }
++        if (sb > copy_stage_sb) {
++            for (int i = 0; i < kCopyStageSlots; ++i) {
++                if (copy_stage_busy[i]) {
++                    CU(cudaEventSynchronize(copy_stage_ev[i]));
++                    copy_stage_busy[i] = false;
++                }
++            }
++            if (copy_stage_buf) CU(cudaFreeHost(copy_stage_buf));
++            CU(cudaHostAlloc((void**) &copy_stage_buf, (size_t) kCopyStageSlots * sb, cudaHostAllocPortable));
++            copy_stage_sb = sb;
++        }
++    }
+     void copy_in(const Layer& Ly, int e, uint8_t* dst, cudaStream_t st) {
+         if (Ly.host_contig) {
+             CU(cudaMemcpyAsync(dst, Ly.host[0] + (size_t) e * Ly.slot_bytes, Ly.slot_bytes, cudaMemcpyHostToDevice, st));
+             bytes_up += Ly.slot_bytes;
+             return;
+         }
++        const size_t sb = Ly.eb[0] + Ly.eb[1] + Ly.eb[2];
++        ensure_copy_stage(sb);
++        const int idx = copy_stage_head++ % kCopyStageSlots;
++        if (copy_stage_busy[idx]) {
++            CU(cudaEventSynchronize(copy_stage_ev[idx]));
++            copy_stage_busy[idx] = false;
++        }
++        uint8_t* sbuf = copy_stage_buf + (size_t) idx * copy_stage_sb;
+         size_t off = 0;
+         for (int r = 0; r < 3; ++r) {
+-            CU(cudaMemcpyAsync(dst + off, Ly.host[r] + (size_t) e * Ly.stride[r], Ly.eb[r], cudaMemcpyHostToDevice, st));
++            std::memcpy(sbuf + off, Ly.host[r] + (size_t) e * Ly.stride[r], Ly.eb[r]);
+             off += Ly.eb[r];
+-            bytes_up += Ly.eb[r];
+         }
++        CU(cudaMemcpyAsync(dst, sbuf, sb, cudaMemcpyHostToDevice, st));
++        CU(cudaEventRecord(copy_stage_ev[idx], st));
++        copy_stage_busy[idx] = true;
++        bytes_up += sb;
+     }
+ };
+ 
+@@ -2000,8 +2181,16 @@ Mat mat_rows(const Mat& m, int r0, int n) {   // the rows [r0, r0 + n) of a matr
+     Mat p = m;
+     p.N = n;
+     if (m.f16) p.f16 = m.f16 + (size_t) r0 * m.K;
+-    else if (m.q8) p.q8 = m.q8 + (size_t) r0 * m.K, p.q8d = m.q8d + (size_t) r0 * (m.K >> 5);
+-    else p.raw = m.raw + (size_t) r0 * (m.K / k::block_values(m.type)) * k::block_bytes(m.type);
++    if (m.q4) {
++        p.q4 = m.q4 + (size_t) r0 * (m.K >> 3);
++        p.q4dm = m.q4dm + (size_t) r0 * (m.K >> 5);
++    }
++    if (m.q8) {
++        p.q8 = m.q8 + (size_t) r0 * m.K;
++        p.q8d = m.q8d + (size_t) r0 * (m.K >> 5);
++    }
++    if (!m.f16 && !m.q4 && !m.q8)
++        p.raw = m.raw + (size_t) r0 * (m.K / k::block_values(m.type)) * k::block_bytes(m.type);
+     return p;
+ }
+ void matmul_rows(const Mat& m, int r0, int n, const float* x32, const uint16_t* x16, int T, float* Y, int ldy) {
+@@ -2816,6 +3005,7 @@ struct TgState {
      unsigned* cflag_d = nullptr;
      int *ptop_h = nullptr, *ptop_d = nullptr;                    // mapped [nv][K]: the picks
      const uint8_t **pblob_h = nullptr, **pblob_d = nullptr;      // mapped [nv][K]: their slots as the GPU saw them
@@ -2453,7 +2878,26 @@ index 9c7cbb4..0c8a16c 100644
      float *px_h = nullptr, *px_d = nullptr;                      // mapped [nv][C]: the MoE's input
      float *yh_h = nullptr, *yh_d = nullptr;                      // mapped [nv][K][C]: the CPU's rows
      // mapped [nl][E]: an expert's slot (null: not in VRAM).  The GPU fills an entry when it stages an expert in (the
-@@ -2849,12 +2861,17 @@ bool g_token_graph = true;   // off (forward()'s path for every token) once the
+@@ -2839,6 +3029,18 @@ struct TgState {
+     cudaStream_t side = nullptr;                                 // the graph's side branch: the copies
+     cudaEvent_t ev_fork = nullptr, ev_join = nullptr;
+     std::vector<uint8_t> inflight;                               // (unused: the copies are the GPU's now)
++    // Async pinned-staging ring buffer VRAM cache promotion (IK2_HOST=mmap and DMA mode)
++    bool dma_stage = false;
++    int dma_cap = 0, dma_per_tok = 0, dma_min_miss = 1, dma_head = 0;
++    size_t dma_slot_bytes = 0;
++    uint8_t* dma_buf = nullptr;
++    std::vector<int> dma_rcap;
++    std::vector<std::vector<int>> dma_rslot;
++    std::vector<cudaEvent_t> dma_ev;
++    std::vector<uint8_t> dma_ev_busy;
++    std::vector<uint8_t> dma_pending;
++    std::vector<uint16_t> dma_miss_cnt;
++    uint64_t dma_copies = 0;
+     int mid = 0;
+     cudaGraphExec_t exec[4] = {};
+     uint64_t key[4] = {};
+@@ -2849,12 +3051,17 @@ bool g_token_graph = true;   // off (forward()'s path for every token) once the
  bool g_tg_cap = false;     // fast_token_launches records the token graph's launches (the cache path's experts)
  
  __global__ void tg_publish_kernel(const int* __restrict__ top, const uint8_t* const* __restrict__ blob,
@@ -2473,7 +2917,7 @@ index 9c7cbb4..0c8a16c 100644
      __syncthreads();
      if (threadIdx.x == 0) {   // (one fence, after the barrier: cumulative, it orders the block's writes before the flag)
          __threadfence_system();
-@@ -2867,13 +2884,18 @@ __global__ void tg_wait_kernel(const unsigned* flag, const unsigned* __restrict_
+@@ -2867,13 +3074,18 @@ __global__ void tg_wait_kernel(const unsigned* flag, const unsigned* __restrict_
      __threadfence_system();
  }
  // moe_combine_conv_kernel's, a slot's row from the device's experts or, a slot not on the device, the CPU's
@@ -2494,7 +2938,28 @@ index 9c7cbb4..0c8a16c 100644
      const float h0 = hist[c], h1 = hist[(size_t) C + c], h2 = hist[(size_t) 2 * C + c];
      const float* wc = w + (size_t) c * 4;
      float b = wc[0] * h0 + wc[1] * h1 + wc[2] * h2 + wc[3] * a;
-@@ -3106,9 +3128,11 @@ void fast_token_launches(Model& M, Work& W, OutMode out_mode, int slot = 0) {
+@@ -2938,7 +3150,7 @@ void fast_token_launches(Model& M, Work& W, OutMode out_mode, int slot = 0) {
+     const float qk_scale = 1.0f / std::sqrt((float) c.D);
+     const float k_scale = c.qk_clip <= 28.0f ? 16.0f : 1.0f, v_scale = 32.0f;
+     // the attention's key splits: fixed, so that the launches are the same at every position
+-    const int P_sl = std::min(128, std::max(1, (c.window + 63) / 64)), P_full = 128;
++    const int P_sl = std::min(128, std::max(1, (c.window + 63) / 64)), P_full = std::min(128, std::max(1, (W.ctx + 255) / 256));
+     if (g_tg_cap) table_in(g_tg.seq_d, g_tg.seq_h, 1);
+     table_in(W.tmp, W.emb_h, C);
+     k::rms(W.tmp, M.embd_norm, 1, C, c.eps, W.h, g_s);
+@@ -3017,6 +3229,11 @@ void fast_token_launches(Model& M, Work& W, OutMode out_mode, int slot = 0) {
+             if (!sep) {
+                 mv1c(m, W.xq, W.qkv, k::MvConv{HD, KD, Ly.h_k, Ly.sc_k, nullptr, 0, nullptr, W.kconv},
+                      k::MvConv{HD + KD, KD, Ly.h_v, Ly.sc_v, nullptr, 0, nullptr, W.vconv});
++            } else if (m.q4) {   // (q, k and v each with its input: k's and v's rows take theirs, one launch)
++                k::mv_q4p_conv(m.q4, m.q4dm, m.N, m.K, W.xq, W.qkv,
++                               k::MvConv{HD, KD, Ly.h_k, Ly.sc_k, nullptr, 0, nullptr, W.kconv},
++                               k::MvConv{HD + KD, KD, Ly.h_v, Ly.sc_v, nullptr, 0, nullptr, W.vconv}, g_s,
++                               k::MvAlt{W.xk, HD, KD}, k::MvAlt{W.xv, HD + KD, KD});
+             } else if (m.q8) {   // (q, k and v each with its input: k's and v's rows take theirs, one launch)
+                 k::mv_q8p_conv(m.q8, m.q8d, m.N, m.K, W.xq, W.qkv,
+                                k::MvConv{HD, KD, Ly.h_k, Ly.sc_k, nullptr, 0, nullptr, W.kconv},
+@@ -3106,9 +3323,11 @@ void fast_token_launches(Model& M, Work& W, OutMode out_mode, int slot = 0) {
          int* rtop = W.route_d;
          float* rw = (float*) (W.route_d + c.K);
          const bool exp_tc = k::experts_mma_fits(Ly.ty[0], Ly.ty[1], Ly.ty[2], C, c.F);
@@ -2507,7 +2972,7 @@ index 9c7cbb4..0c8a16c 100644
          if (g_tg_cap && g_tg.gmax > 0 && g_tg.hdev[l]) {   // (misses copied in by the GPU itself, for later visits)
              const ExpertCache& ECs = dev_cache(0);
              const int pi = ECs.layer_pool[l];
-@@ -3125,26 +3149,34 @@ void fast_token_launches(Model& M, Work& W, OutMode out_mode, int slot = 0) {
+@@ -3125,26 +3344,34 @@ void fast_token_launches(Model& M, Work& W, OutMode out_mode, int slot = 0) {
                                                                              g_tg.sjobn_d + vis, g_tg.sdone_d + jo,
                                                                              Ly.slot_bytes / 16);
          }
@@ -2552,7 +3017,7 @@ index 9c7cbb4..0c8a16c 100644
          } else {
              k::moe_combine_conv(W.y32, W.inv, W.wt, c.K, C, Ly.h_mlp, Ly.sc_mlp, W.r, W.h, g_s);
          }
-@@ -3237,6 +3269,8 @@ bool tg_init(Model& M) {
+@@ -3237,6 +3464,8 @@ bool tg_init(Model& M) {
      };
      if (g_fast || !g_pool || !g_dense_q8 || g_dev.size() != 1 || g_ep || g_parallel > 1)
          return no("not the cache path");
@@ -2561,7 +3026,7 @@ index 9c7cbb4..0c8a16c 100644
      if (c.K > ik2::cpu::Pool::kMaxJobs) return no("too many experts a token");
      for (int l = 0; l < c.n_layer; ++l) {
          const Layer& Ly = M.L[l];
-@@ -3246,7 +3280,11 @@ bool tg_init(Model& M) {
+@@ -3246,7 +3475,11 @@ bool tg_init(Model& M) {
          if (!Ly.sink16 || !Ly.router16) return no("a layer without its sinks or router in FP16");
          const bool q8 = Ly.ty[0] == k::kQ8_0 && Ly.ty[1] == k::kQ8_0 && Ly.ty[2] == k::kQ8_0;
          const bool nv = Ly.ty[0] == k::kNVFP4 && Ly.ty[1] == k::kNVFP4 && Ly.ty[2] == k::kNVFP4;
@@ -2574,7 +3039,7 @@ index 9c7cbb4..0c8a16c 100644
          if (!Ly.host[0] || !Ly.host[1] || !Ly.host[2]) return no("experts not in host memory");
      }
      int dev_ok = 0;
-@@ -3263,6 +3301,7 @@ bool tg_init(Model& M) {
+@@ -3263,6 +3496,7 @@ bool tg_init(Model& M) {
      mapped(nv * 4, (void**) &g_tg.cflag_h, (void**) &g_tg.cflag_d);
      mapped(nv * c.K * 4, (void**) &g_tg.ptop_h, (void**) &g_tg.ptop_d);
      mapped(nv * c.K * sizeof(void*), (void**) &g_tg.pblob_h, (void**) &g_tg.pblob_d);
@@ -2582,7 +3047,168 @@ index 9c7cbb4..0c8a16c 100644
      mapped(nv * c.C * 4, (void**) &g_tg.px_h, (void**) &g_tg.px_d);
      mapped(nv * c.K * c.C * 4, (void**) &g_tg.yh_h, (void**) &g_tg.yh_d);
      mapped(nt * sizeof(void*), (void**) &g_tg.tab_h, (void**) &g_tg.tab_d);
-@@ -3848,6 +3887,7 @@ bool tg_token(Model& M, int tok, int pos, OutMode out_mode, std::vector<float>&
+@@ -3271,6 +3505,10 @@ bool tg_init(Model& M) {
+     g_tg.seq_d = dalloc<unsigned>(1);
+     CU(cudaMemset(g_tg.seq_d, 0, 4));
+     ExpertCache& EC = dev_cache(0);
++    const int mmap_stage_mode = ik2::turbo::env_int("IK2_MMAP_STAGE", 1);
++    g_tg.dma_cap = std::max(2, std::min(16, ik2::turbo::env_int("IK2_STAGE_RING", 8)));
++    g_tg.dma_per_tok = std::max(0, std::min(64, ik2::turbo::env_int("IK2_STAGE_PER_TOK", 16)));
++    g_tg.dma_min_miss = std::max(1, std::min(8, ik2::turbo::env_int("IK2_STAGE_MIN_MISS", 1)));
+     // a token's attention: the scalar kernels - on this path, at a long context, the tensor
+     // cores' were slower (64K, 5.5K tokens in: 33.4 against 36.6 tok/s on an RTX 5070 Laptop)
+     g_attn_mma = false;
+@@ -3288,17 +3526,47 @@ bool tg_init(Model& M) {
+         }
+         g_tg.hdev[l] = (const uint8_t*) d, ++staged_layers;
+     }
++    if (mmap_stage_mode == 2) {
++        for (auto& p : g_tg.hdev) p = nullptr;
++        staged_layers = 0;
++    }
+     g_tg.gmax = staged_layers ? 1 : 0;
++    if (mmap_stage_mode > 0 && g_tg.dma_per_tok > 0 && staged_layers < c.n_layer) {
++        size_t max_sb = 0;
++        for (int l = 0; l < c.n_layer; ++l) {
++            Layer& Ly = M.L[l];
++            const size_t sb = Ly.eb[0] + Ly.eb[1] + Ly.eb[2];
++            if (!Ly.slot_bytes) Ly.slot_bytes = sb;
++            max_sb = std::max(max_sb, Ly.slot_bytes);
++        }
++        if (max_sb > 0) {
++            g_tg.dma_slot_bytes = max_sb;
++            CU(cudaHostAlloc((void**) &g_tg.dma_buf, (size_t) g_tg.dma_cap * max_sb, cudaHostAllocPortable));
++            g_tg.dma_ev.resize(g_tg.dma_cap, nullptr);
++            for (int i = 0; i < g_tg.dma_cap; ++i)
++                CU(cudaEventCreateWithFlags(&g_tg.dma_ev[i], cudaEventDisableTiming));
++            g_tg.dma_ev_busy.assign(g_tg.dma_cap, 0);
++            g_tg.dma_pending.assign((size_t) c.n_layer * c.E, 0);
++            g_tg.dma_miss_cnt.assign((size_t) c.n_layer * c.E, 0);
++            g_tg.dma_stage = true;
++        }
++    }
+     // the reserve: this many slots in all, shared by the pools as their layers
+     constexpr int total = 64;
++    const int dma_total = g_tg.dma_stage ? std::max(8, g_tg.dma_per_tok) : 0;
+     int layers = 0;
+     for (const auto& P : EC.pools) layers += P.n_layers;
+     const size_t np = EC.pools.size();
+     g_tg.rcap.assign(np, 0);
++    g_tg.dma_rcap.assign(np, 0);
++    g_tg.dma_rslot.assign(np, {});
+     for (size_t p = 0; p < np; ++p) {
+         g_tg.rcap[p] = g_tg.gmax ? std::min(EC.pools[p].n_slots / 8,
+                                             std::max(4, total * EC.pools[p].n_layers / std::max(1, layers)))
+                                  : 0;
++        g_tg.dma_rcap[p] = g_tg.dma_stage ? std::min(EC.pools[p].n_slots / 8,
++                                                     std::max(4, dma_total * EC.pools[p].n_layers / std::max(1, layers)))
++                                          : 0;
+         g_tg.rmax = std::max(g_tg.rmax, g_tg.rcap[p]);
+     }
+     mapped(np * 4, (void**) &g_tg.rcount_h, (void**) &g_tg.rcount_d);
+@@ -3317,8 +3585,14 @@ bool tg_init(Model& M) {
+         for (int r = 0; r < 3; ++r)
+             if (!Ly.scale[r].empty() && !Ly.tab_sc[r]) Ly.tab_sc[r] = dev_f32(Ly.scale[r]);
+     }
+-    std::fprintf(stderr, "token graph: on (a token's %d visits one CUDA graph; the GPU stages %d missed expert%s a "
+-                         "visit in, %d layers)\n", c.n_visit, g_tg.gmax, g_tg.gmax == 1 ? "" : "s", staged_layers);
++    if (g_tg.dma_stage)
++        std::fprintf(stderr, "token graph: on (a token's %d visits one CUDA graph; the GPU stages %d missed expert%s a "
++                             "visit in, %d layers, DMA stages up to %d/tok via %.1f MiB pinned ring for %d layers)\n",
++                     c.n_visit, g_tg.gmax, g_tg.gmax == 1 ? "" : "s", staged_layers, g_tg.dma_per_tok,
++                     (double) ((size_t) g_tg.dma_cap * g_tg.dma_slot_bytes) / 1048576.0, c.n_layer - staged_layers);
++    else
++        std::fprintf(stderr, "token graph: on (a token's %d visits one CUDA graph; the GPU stages %d missed expert%s a "
++                             "visit in, %d layers)\n", c.n_visit, g_tg.gmax, g_tg.gmax == 1 ? "" : "s", staged_layers);
+     return g_tg.ok = true;
+ }
+ 
+@@ -3339,6 +3613,13 @@ void tg_release() {
+             P.free_head = s;
+         }
+         g_tg.rcount_h[p] = 0;
++        if (p < g_tg.dma_rslot.size()) {
++            for (int s : g_tg.dma_rslot[p]) {
++                P.next[s] = P.free_head, P.prev[s] = -1;
++                P.free_head = s;
++            }
++            g_tg.dma_rslot[p].clear();
++        }
+     }
+ }
+ 
+@@ -3372,6 +3653,19 @@ void tg_boundary() {
+             g_tg.rslot_h[(size_t) p * g_tg.rmax + n++] = s;
+         }
+         g_tg.rcount_h[p] = n;
++        if (p < g_tg.dma_rcap.size()) {
++            auto& dr = g_tg.dma_rslot[p];
++            while ((int) dr.size() < g_tg.dma_rcap[p]) {
++                const int s = ExpertCache::alloc_slot(P, EC.tick);
++                if (P.owner[s] >= 0) {
++                    const int old = P.owner[s];
++                    EC.loc[old] = -1;
++                    g_tg.tab_h[old] = nullptr;
++                    P.owner[s] = -1;
++                }
++                dr.push_back(s);
++            }
++        }
+     }
+ }
+ 
+@@ -3760,6 +4054,44 @@ bool tg_token(Model& M, int tok, int pos, OutMode out_mode, std::vector<float>&
+     const int C = c.C, K = c.K, E = c.E;
+     Work& W = dev_work(0);
+     ExpertCache& EC = dev_cache(0);
++    struct PendingDma { int l, e, s, ring; };
++    PendingDma pend[64];
++    int n_pend = 0;
++    int n_tok_staged = 0;
++    auto drain_dma = [&](bool wait_all) {
++        if (!wait_all && n_pend == 0) return;
++        if (wait_all && n_pend > 0) CU(cudaStreamSynchronize(g_cs));
++        int out = 0;
++        for (int k = 0; k < n_pend; ++k) {
++            const PendingDma p = pend[k];
++            bool ready = wait_all;
++            if (!ready) {
++                const cudaError_t q = cudaEventQuery(g_tg.dma_ev[p.ring]);
++                if (q == cudaSuccess) ready = true;
++                else if (q != cudaErrorNotReady) CU(q);
++            }
++            if (!ready) {
++                pend[out++] = p;
++                continue;
++            }
++            auto& Pp = EC.pools[EC.layer_pool[p.l]];
++            const int idx = p.l * E + p.e;
++            Pp.owner[p.s] = idx;
++            EC.loc[idx] = p.s;
++            Pp.used[p.s] = EC.tick;
++            Pp.freq[p.s] = g_loop_cache.initial_freq(p.l, false);
++            Pp.sseq[p.s] = 0;
++            ExpertCache::push_back(Pp, 1, p.s);
++            g_tg.tab_h[idx] = Pp.addr[p.s];
++            std::atomic_thread_fence(std::memory_order_release);
++            g_tg.dma_pending[idx] = 0;
++            g_tg.dma_ev_busy[p.ring] = 0;
++            ++g_tg.copies;
++            ++g_tg.dma_copies;
++            ++EC.misses;
++        }
++        n_pend = out;
++    };
+     const double t0 = now();
+     if (g_tg.dirty) tg_rebuild(), g_tg.dirty = false;
+     ++EC.tick;
+@@ -3843,11 +4175,13 @@ bool tg_token(Model& M, int tok, int pos, OutMode out_mode, std::vector<float>&
+         }
+         std::atomic_thread_fence(std::memory_order_acquire);
+         g_tg.t_route += now() - tw;
++        if (n_pend > 0) drain_dma(false);
+         const int l = M.V[vis].l;
+         const Layer& Ly = M.L[l];
          auto& P = EC.pools[EC.layer_pool[l]];
          const int* top = g_tg.ptop_h + (size_t) vis * K;
          const uint8_t* const* blob = g_tg.pblob_h + (size_t) vis * K;
@@ -2590,7 +3216,7 @@ index 9c7cbb4..0c8a16c 100644
          const float* x = g_tg.px_h + (size_t) vis * C;
          float* yh = g_tg.yh_h + (size_t) vis * K * C;
          const bool q8 = Ly.ty[0] == k::kQ8_0;
-@@ -3859,24 +3899,40 @@ bool tg_token(Model& M, int tok, int pos, OutMode out_mode, std::vector<float>&
+@@ -3859,24 +4193,47 @@ bool tg_token(Model& M, int tok, int pos, OutMode out_mode, std::vector<float>&
              P.owner[s] = idx;
              EC.loc[idx] = s;
              P.used[s] = EC.tick;
@@ -2614,6 +3240,8 @@ index 9c7cbb4..0c8a16c 100644
 +            g_ca_kept += (uint64_t) cres.kept_total;
 +        }
          int n_jobs = 0;
++        int best_miss_e = -1;
++        float best_miss_w = 0.0f;
          for (int i = 0; i < K; ++i) {
              const int e = top[i];
              const size_t idx = (size_t) l * E + e;
@@ -2630,10 +3258,15 @@ index 9c7cbb4..0c8a16c 100644
                  continue;
              }
 +            if (!keep[i]) continue;   // CA-TopK skipped low-weight CPU miss
++            if (g_tg.dma_stage && !g_tg.hdev[l] && EC.loc[idx] < 0 && !g_tg.dma_pending[idx] &&
++                (best_miss_e < 0 || rw_in[i] > best_miss_w)) {
++                best_miss_e = e;
++                best_miss_w = rw_in[i];
++            }
              ++g_tg.misses;
              auto& J = g_tg_jobs[n_jobs++];
              J.gate = Ly.host[0] + (size_t) e * Ly.stride[0];
-@@ -3886,6 +3942,9 @@ bool tg_token(Model& M, int tok, int pos, OutMode out_mode, std::vector<float>&
+@@ -3886,6 +4243,9 @@ bool tg_token(Model& M, int tok, int pos, OutMode out_mode, std::vector<float>&
              J.sg = Ly.scale[0].empty() ? 1.0f : Ly.scale[0][e];
              J.su = Ly.scale[1].empty() ? 1.0f : Ly.scale[1][e];
              J.q8 = q8;
@@ -2643,7 +3276,48 @@ index 9c7cbb4..0c8a16c 100644
              J.y = yh + (size_t) i * C;
          }
          if (n_jobs) {
-@@ -4682,7 +4741,8 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
+@@ -3897,8 +4257,40 @@ bool tg_token(Model& M, int tok, int pos, OutMode out_mode, std::vector<float>&
+         }
+         std::atomic_thread_fence(std::memory_order_release);
+         g_tg.cflag_h[vis] = seq;
++        if (g_tg.dma_stage && best_miss_e >= 0 && n_tok_staged < g_tg.dma_per_tok && n_pend < 64) {
++            const int pi = EC.layer_pool[l];
++            const size_t idx = (size_t) l * E + best_miss_e;
++            if (g_tg.dma_miss_cnt[idx] < 65535) ++g_tg.dma_miss_cnt[idx];
++            if ((int) g_tg.dma_miss_cnt[idx] >= g_tg.dma_min_miss && !g_tg.dma_rslot[pi].empty() && EC.loc[idx] < 0 &&
++                !g_tg.dma_pending[idx]) {
++                const int ring = g_tg.dma_head % g_tg.dma_cap;
++                if (g_tg.dma_ev_busy[ring]) drain_dma(false);
++                if (!g_tg.dma_ev_busy[ring]) {
++                    const int s = g_tg.dma_rslot[pi].back();
++                    g_tg.dma_rslot[pi].pop_back();
++                    uint8_t* sbuf = g_tg.dma_buf + (size_t) ring * g_tg.dma_slot_bytes;
++                    if (Ly.host_contig) {
++                        std::memcpy(sbuf, Ly.host[0] + (size_t) best_miss_e * Ly.slot_bytes, Ly.slot_bytes);
++                    } else {
++                        size_t off = 0;
++                        for (int r = 0; r < 3; ++r) {
++                            std::memcpy(sbuf + off, Ly.host[r] + (size_t) best_miss_e * Ly.stride[r], Ly.eb[r]);
++                            off += Ly.eb[r];
++                        }
++                    }
++                    CU(cudaMemcpyAsync(P.addr[s], sbuf, Ly.slot_bytes, cudaMemcpyHostToDevice, g_cs));
++                    CU(cudaEventRecord(g_tg.dma_ev[ring], g_cs));
++                    g_tg.dma_ev_busy[ring] = 1;
++                    g_tg.dma_pending[idx] = 1;
++                    pend[n_pend++] = {l, best_miss_e, s, ring};
++                    ++g_tg.dma_head;
++                    ++n_tok_staged;
++                }
++            }
++        }
+     }
+     CU(cudaStreamSynchronize(g_s));
++    drain_dma(true);
+     if (out_mode == OutMode::kArgmax) {
+         argmax_out->assign(1, W.argmax_h[0]);
+     } else if (out_mode == OutMode::kLogits) {
+@@ -4682,7 +5074,8 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
      kv_grow_to(pos0 + T);
      const Config& c = M.c;
      const int C = c.C;
@@ -2653,7 +3327,7 @@ index 9c7cbb4..0c8a16c 100644
          fast_token(M, tok[0], pos0, out_mode, logits_out, argmax_out, slot);
          return;
      }
-@@ -4723,6 +4783,42 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
+@@ -4723,6 +5116,42 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
      };
  
      int nb_pre = 0, n_bank = 0;   // (a looped core: the blocks before it, the states of the pass before's bank)
@@ -2696,7 +3370,7 @@ index 9c7cbb4..0c8a16c 100644
      // a token's visits each a recorded graph
      const bool layer_graph = g_layer_graph && T == 1 && dump.empty() && !g_prof && g_dev.size() == 1 &&
                               !g_ep && g_img.at(pos0) < 0;
-@@ -4758,12 +4854,17 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
+@@ -4758,12 +5187,17 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
              ECp = &dev_cache(g_cur);
          }
          g_pf.start();
@@ -2718,7 +3392,7 @@ index 9c7cbb4..0c8a16c 100644
          const int S = T * c.K;
          const float* msg = nullptr;
          // the visit's launches up to its picks on the host: its attention, the MoE's input, the router
-@@ -5044,14 +5145,24 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
+@@ -5044,14 +5478,24 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
              // the token path: each slot (token t's pick i) its expert's blob straight from the cache
              // The slots already in VRAM first, then the ones copied in now: the first group's experts run while the
              // second's blocks are on their way (the copies on a stream of their own).
@@ -2747,7 +3421,7 @@ index 9c7cbb4..0c8a16c 100644
              if (++W.stamp == 0) {
                  std::fill(W.seen_stamp.begin(), W.seen_stamp.end(), 0);
                  std::fill(W.gi_stamp.begin(), W.gi_stamp.end(), 0);
-@@ -5063,6 +5174,12 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
+@@ -5063,6 +5507,12 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
              int urgent[64], lazy[64];
              int n_urgent = 0, n_lazy = 0;
              for (int i = 0; i < S; ++i) {
@@ -2760,7 +3434,7 @@ index 9c7cbb4..0c8a16c 100644
                  const int e = top[i];
                  if (W.seen_stamp[e] == stp) {   // a second token of this call on an expert missing in it
                      late[i] = W.seen_late[e];
-@@ -5104,8 +5221,8 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
+@@ -5104,8 +5554,8 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
                  W.seen_stamp[e] = stp;
                  W.seen_late[e] = late[i];
              }
@@ -2771,7 +3445,7 @@ index 9c7cbb4..0c8a16c 100644
              for (int ui = 0; ui < n_urgent; ++ui) {
                  const int i = urgent[ui];
                  EC.copy_in(Ly, top[i], (uint8_t*) where[i], cst);
-@@ -5131,16 +5248,20 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
+@@ -5131,16 +5581,20 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
              float* yh = W.y_h[ps];
              int ph = 0, pm = nh, pc = nh + nw;
              ik2::cpu::ExpertJob jobs[64];
@@ -2794,7 +3468,7 @@ index 9c7cbb4..0c8a16c 100644
                  if (late[i] == 2) {
                      auto& J = jobs[p - nh - nw];
                      J.gate = Ly.host[0] + (size_t) e * Ly.stride[0];
-@@ -5149,6 +5270,9 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
+@@ -5149,6 +5603,9 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
                      J.x = W.x_h + (size_t) (i / c.K) * C;
                      J.sg = sg[p], J.su = su[p];
                      J.q8 = lane_q8;
@@ -2804,7 +3478,7 @@ index 9c7cbb4..0c8a16c 100644
                      J.y = yh + (size_t) (p - nh - nw) * C;
                  }
              }
-@@ -5212,10 +5336,12 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
+@@ -5212,10 +5669,12 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
              const float* psu = (const float*) (pk_d + 1280);
              const float* pwt = (const float*) (pk_d + 1536);
              const int F = c.F;
@@ -2820,7 +3494,7 @@ index 9c7cbb4..0c8a16c 100644
              for (int part = 0; part < 2; ++part) {
                  const int p0 = part ? nh : 0, n = part ? nw : nh;
                  if (part && cst != g_s) CU(cudaStreamWaitEvent(g_s, g_ev, 0));
-@@ -5227,6 +5353,23 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
+@@ -5227,6 +5686,23 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
                                          W.y32 + (size_t) p0 * C, g_s);
                      continue;
                  }
@@ -2844,7 +3518,7 @@ index 9c7cbb4..0c8a16c 100644
                  if (g_group_exp && T > 1) {
                      const int g0 = part ? ng[0] : 0, gc = ng[part];
                      k::experts_gate_up_swiglu_g(pgb + g0, pgn + g0, pgt + (size_t) g0 * k::kGroupMax,
-@@ -5256,6 +5399,34 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
+@@ -5256,6 +5732,34 @@ void forward(Model& M, const int* tok, int T, int pos0, bool all_logits, OutMode
              k::conv4_res(W.tmp, Ly.h_mlp, Ly.sc_mlp, nullptr, 0, T, C, W.r, W.h, g_s);
              g_pf.lap(g_pf.rest);
              dump_f("blk." + std::to_string(vis) + ".out", W.h, TC);
@@ -2879,7 +3553,16 @@ index 9c7cbb4..0c8a16c 100644
              continue;
          }
          run_prefill_moe(M, Ly, l, T, W.x16, top, w, W.r, W.h, W, EC, t_exp);
-@@ -5869,6 +6040,36 @@ int main(int argc, char** argv) {
+@@ -5784,7 +6288,7 @@ int main(int argc, char** argv) {
+         else die("unknown argument " + a);
+     }
+     g_prof = getenv("IK2_PROF") && std::atoi(getenv("IK2_PROF"));
+-    g_dense_q8 = getenv("IK2_DENSE") && std::string(getenv("IK2_DENSE")) == "q8";
++    parse_dense_env();
+     if (getenv("IK2_KV")) {
+         const std::string kv = getenv("IK2_KV");
+         if (kv == "f16" || kv == "fp16") g_kv_fp8 = false;
+@@ -5869,6 +6373,36 @@ int main(int argc, char** argv) {
      }
      // (a row of an expert is whole blocks of its type: checked per tensor below; 64 covers NVFP4 and Q8_0)
      if (c.D != 128 || c.H % c.KV || c.C % 64 || c.F % 64) die("unexpected shapes");
@@ -2916,7 +3599,34 @@ index 9c7cbb4..0c8a16c 100644
      const int n_sliding = (int) std::count(c.sliding.begin(), c.sliding.end(), true);
      // Plug and play (IK2_AUTO=0: off).  A card that cannot hold every expert even with no context (Inkling-2-Mini's
      // 14.7 GiB on an 8, 12 or 16 GB card) takes the expert cache path; what an 8 GB laptop needed set by hand there -
-@@ -6618,10 +6819,17 @@ int main(int argc, char** argv) {
+@@ -6022,13 +6556,16 @@ int main(int argc, char** argv) {
+             note("plug and play: " + set + " (IK2_AUTO=0: none of them; one set by hand wins)");
+         }
+         // (the two read before the model was open, read again)
+-        g_dense_q8 = getenv("IK2_DENSE") && std::string(getenv("IK2_DENSE")) == "q8";
++        parse_dense_env();
+         if (const char* kv = getenv("IK2_KV")) {
+             const std::string v = kv;
+             if (v == "f16" || v == "fp16") g_kv_fp8 = false;
+             else if (v == "fp8" || v == "e4m3") g_kv_fp8 = true;
+         }
+     }
++    if (g_dense_q4)
++        note(std::string("mantissa-ik2-turbo: IK2_DENSE=") + (g_dense_q4_head ? "q4all" : "q4") +
++             " active (on-the-fly planar Q4_1 dense quantization)");
+     std::printf("mantissa-ik2: %d layers (%d sliding), %d experts (%d a token), width %d, vocab %d; %zu shards\n",
+                 c.n_layer, n_sliding, c.E, c.K, c.C, c.n_vocab, S.files.size());
+     if (c.n_pass > 1) {
+@@ -6575,7 +7112,7 @@ int main(int argc, char** argv) {
+              " of " + std::to_string(all >> 20) + " MiB)");
+     }
+     c.n_rows = (int) (S.info("output.weight")->elements() / C);
+-    M.out_w = load_mat(S, "output.weight", c.n_rows, (int) C);
++    M.out_w = load_mat(S, "output.weight", c.n_rows, (int) C, g_dense_q4_head);
+     if (g_dense_q8) {   // (a layer's largest; the head's logits go a token at a time over its blocks)
+         g_w16_n = (2 * HD + 2 * KD + (size_t) c.H * c.d_rel) * C;
+         g_w16 = dalloc<uint16_t>(g_w16_n);
+@@ -6618,13 +7155,21 @@ int main(int argc, char** argv) {
      double t_alloc = 0;
      // (the resident path keeps every expert in VRAM, so no pinned host copy is needed: the experts go from where the
      //  files are mapped straight to their slots, and stay in the page cache for the next load - IK2_HOST=pinned: as
@@ -2937,7 +3647,20 @@ index 9c7cbb4..0c8a16c 100644
          for (const auto& J : exp_jobs) {
              Layer& Ly = M.L[J.l];
              const uint8_t* p = S.data(J.name);
-@@ -9086,6 +9294,19 @@ int main(int argc, char** argv) {
++            Ly.slot_bytes = Ly.eb[0] + Ly.eb[1] + Ly.eb[2];
+             for (size_t i = 0; i < J.roles.size(); ++i) Ly.host[J.roles[i]] = p + i * Ly.eb[J.roles[i]];
+             {   // (read ahead: a cold file otherwise comes in a page fault at a time)
+                 const size_t pg = 4096, a0 = (size_t) p & ~(pg - 1);
+@@ -7086,7 +7631,7 @@ int main(int argc, char** argv) {
+         }
+     }
+     if (g_fast_want && d == 0) {   // the resident path: every expert in now, and where each is on the device
+-        auto blocks = [](const Mat& m) { return m.raw || m.q8; };   // (kept as the GGUF's blocks, whole or planar)
++        auto blocks = [](const Mat& m) { return m.raw || m.q8 || m.q4; };   // (kept as the GGUF's blocks, whole or planar)
+         bool all = !EC.pools.empty(), raw = blocks(M.out_w);
+         for (const auto& P : EC.pools) all = all && P.n_active >= P.n_layers * c.E;
+         for (const auto& Ly : M.L)
+@@ -9086,6 +9631,19 @@ int main(int argc, char** argv) {
                      (unsigned long long) g_tg.tokens, g_tg.t_all / g_tg.tokens * 1e3, g_tg.t_route / g_tg.tokens * 1e3,
                      g_tg.t_cpu / g_tg.tokens * 1e3, (unsigned long long) g_tg.hits, (unsigned long long) g_tg.misses,
                      (unsigned long long) g_tg.copies, (unsigned long long) g_tg.recorded);
@@ -2959,7 +3682,7 @@ index 9c7cbb4..0c8a16c 100644
                      g_hp[3], g_hp[2] / g_hp[3] * 1e3, g_hp[0] / g_hp[3] * 1e3, g_hp[1] / g_hp[3] * 1e3,
 diff --git a/src/ik2/ik2_turbo.hpp b/src/ik2/ik2_turbo.hpp
 new file mode 100644
-index 0000000..85c51c9
+index 00000000..85c51c99
 --- /dev/null
 +++ b/src/ik2/ik2_turbo.hpp
 @@ -0,0 +1,461 @@
@@ -3425,7 +4148,7 @@ index 0000000..85c51c9
 +
 +}  // namespace ik2::turbo
 diff --git a/tests/ik2_cpu_test.cpp b/tests/ik2_cpu_test.cpp
-index 6d9bc82..8ea1c31 100644
+index 6d9bc82c..8ea1c312 100644
 --- a/tests/ik2_cpu_test.cpp
 +++ b/tests/ik2_cpu_test.cpp
 @@ -1,8 +1,13 @@
@@ -3820,7 +4543,7 @@ index 6d9bc82..8ea1c31 100644
  }
 diff --git a/tests/ik2_turbo_test.cpp b/tests/ik2_turbo_test.cpp
 new file mode 100644
-index 0000000..89c839c
+index 00000000..89c839c9
 --- /dev/null
 +++ b/tests/ik2_turbo_test.cpp
 @@ -0,0 +1,171 @@

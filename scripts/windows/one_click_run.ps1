@@ -200,7 +200,7 @@ if ($Action -eq "server") {
     Read-Host "`nPress Enter to exit"
 } else {
     Write-Host "`n[BENCH] Running RTX 3050 6GB benchmark (128 tokens, profile=$Profile)..." -ForegroundColor Magenta
-    $benchTokens = "791,6864,315,9822,374,12366,13,578,6864,315,279,3723,4273,374,6661,11,423,11524,13,578,6864,315,279,3723,12126,374"
+    $benchTokens = "371,151574,149879,150431,152612,809,11,153834,149910,167571,171493,149881,220,70070,20,11,160243,170127,149935,149891,149878,151765,11,150022,149891,149878,181428,149879,150527,34184,1739,156020,149910,151121,149880,150905,13,151373,149879,150114,150230,184226,163376,149884"
     & $MantissaExe --model $ModelPath --max-context 4096 --chunk 512 --cache-gb $cacheGb --threads $Threads --eos $eos --tokens $benchTokens --gen 128
     Read-Host "`nPress Enter to exit"
 }
