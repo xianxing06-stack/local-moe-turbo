@@ -281,20 +281,24 @@ jobs:
           & "$d\bin\ik2_cpu_test.exe" bench 2
           if ($LASTEXITCODE -ne 0) { throw "Packaged ik2_cpu_test.exe failed" }
 
-          # 3. Verify EVERY Track B binary & shared DLL loading
-          foreach ($pair in @(
-            @("llama-quantize.exe", "--help"),
-            @("llama-server.exe", "--version"),
-            @("llama-completion.exe", "--version"),
-            @("llama-bench.exe", "--help")
-          )) {
-            $exePath = Join-Path "$d\bin" $pair[0]
-            $res = & $exePath $pair[1] 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) {
-              Write-Host $res
-              throw "Packaged $($pair[0]) failed with exit code $LASTEXITCODE"
+          # 3. Verify PE32+ import tables of ALL packaged EXEs & DLLs (catches any missing runtime/llama/ggml DLL!)
+          python tools/verify_win_pe_deps.py "$d\bin"
+          if ($LASTEXITCODE -ne 0) { throw "PE DLL dependency check failed" }
+
+          # If NVIDIA driver (nvcuda.dll) is present on the host, also invoke Track B CLIs directly
+          if (Test-Path "$env:WINDIR\System32\nvcuda.dll") {
+            foreach ($pair in @(
+              @("llama-quantize.exe", "--help"),
+              @("llama-server.exe", "--version"),
+              @("llama-completion.exe", "--version"),
+              @("llama-bench.exe", "--help")
+            )) {
+              $exePath = Join-Path "$d\bin" $pair[0]
+              & $exePath $pair[1] | Select-Object -First 3
+              if ($LASTEXITCODE -ne 0) { throw "Packaged $($pair[0]) failed" }
             }
-            Write-Host "[OK] $($pair[0]) $($pair[1]) loaded cleanly"
+          } else {
+            Write-Host "[OK] GPU-less CI runner: all Track B EXE/DLL PE imports verified (only nvcuda.dll deferred to user's GeForce driver)"
           }
 
           # 4. Verify bundled embeddable Python + Mantissa server + extracted ik2 tokenizer round-trip

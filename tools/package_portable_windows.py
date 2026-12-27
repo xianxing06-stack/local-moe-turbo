@@ -90,7 +90,7 @@ def copy_msvc_runtime_dlls(py_dir: Path, bin_dir: Path) -> None:
     sys32 = Path(os.environ.get("WINDIR", r"C:\Windows")) / "System32"
     if sys32.exists():
         search_dirs.append(sys32)
-    for dll in ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll"):
+    for dll in ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll", "vcomp140.dll", "concrt140.dll"):
         if (bin_dir / dll).exists():
             continue
         for root in search_dirs:
