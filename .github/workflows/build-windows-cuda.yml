@@ -57,7 +57,10 @@ jobs:
       - name: Fetch NVIDIA CUDA ${{ env.CUDA_VERSION }} redistributable toolkit (no installer)
         shell: pwsh
         run: |
-          python engines/mantissa/packaging/windows/fetch_cuda.py --version "$env:CUDA_VERSION" --dest "$env:RUNNER_TEMP\cuda"
+          python engines/mantissa/packaging/windows/fetch_cuda.py `
+            --version "$env:CUDA_VERSION" `
+            --dest "$env:RUNNER_TEMP\cuda" `
+            --components "cuda_nvcc,cuda_crt,libnvvm,cuda_cudart,cuda_cccl|cccl|libcccl|nvidia_cccl,libcublas,cuda_nvml_dev"
 
       - name: Setup MSVC x64 Developer Environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -110,7 +113,7 @@ jobs:
             -DGGML_AVX_VNNI=ON `
             -DGGML_FMA=ON `
             -DGGML_F16C=ON `
-            -DGGML_CUDA_FA_ALL_QUANTS=ON `
+            -DGGML_CUDA_FA_ALL_QUANTS=OFF `
             "-DCMAKE_CUDA_COMPILER=$nvcc" `
             "-DCUDAToolkit_ROOT=$cuda" `
             "-DCMAKE_CUDA_ARCHITECTURES=$env:CUDA_ARCH" `
