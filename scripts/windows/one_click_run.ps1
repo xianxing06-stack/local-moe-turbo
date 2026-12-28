@@ -1,10 +1,10 @@
 <#
 .SYNOPSIS
-    Zero-setup 1-click Windows launcher for Local MoE Turbo (Gemma 4 26B-A4B & Inkling-2-Mini-Base).
+    Zero-setup 1-click Windows launcher for Local MoE Turbo (Qwen4-35B-A3B, Gemma 4 26B-A4B & Inkling-2-Mini-Base).
 .DESCRIPTION
     Works inside a prebuilt portable bundle as well as a local source checkout:
       1. Checks free VRAM & system RAM headroom.
-      2. Offers a simple 1-key menu for Gemma 4 26B-A4B (IT + MTP / Base) and Inkling-2-Mini-Base.
+      2. Offers a simple 1-key menu for Qwen4-35B-A3B, Gemma 4 26B-A4B (IT + MTP / Base), and Inkling-2-Mini-Base.
       3. Auto-downloads missing quantized models (resumable) on first run.
 #>
 [CmdletBinding()]
@@ -23,7 +23,7 @@ $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 
 Write-Host "======================================================================" -ForegroundColor Cyan
-Write-Host "  Local MoE Turbo (Gemma 4 26B-A4B / Inkling-2-Mini-Base Launcher)" -ForegroundColor Cyan
+Write-Host "  Local MoE Turbo (Qwen4-35B-A3B / Gemma 4 26B-A4B / Inkling-2)" -ForegroundColor Cyan
 Write-Host "======================================================================" -ForegroundColor Cyan
 
 # 1. Pre-flight GPU & RAM check
@@ -48,32 +48,37 @@ if ($freeRamGb -lt 9.5) {
 
 # 2. Interactive mode picker when double-clicked with no arguments
 $gemmaMode = ""
+$qwen4Mode = ""
 if (-not $Profile -and -not $Action) {
     Write-Host ""
     Write-Host "Select mode (press Enter for [1] Recommended):" -ForegroundColor White
     Write-Host "  [1] Gemma 4 26B-A4B IT + MTP (Fast Chat, Thinking OFF) - Web UI http://127.0.0.1:8081" -ForegroundColor Green
     Write-Host "  [2] Gemma 4 26B-A4B IT + MTP (Chat, Thinking ON)       - Web UI http://127.0.0.1:8081" -ForegroundColor Cyan
     Write-Host "  [3] Gemma 4 26B-A4B Base (Raw /v1/completions)         - API    http://127.0.0.1:8082" -ForegroundColor White
-    Write-Host "  [4] Inkling-2 Balanced Server (AD-IQ2_S, CA-TopK)      - API    http://127.0.0.1:$Port" -ForegroundColor Yellow
-    Write-Host "  [5] Inkling-2 Turbo Server    (Max speed, CA-TopK)     - API    http://127.0.0.1:$Port" -ForegroundColor Yellow
-    Write-Host "  [6] Inkling-2 Quality Server  (AD-IQ3_XXS, Exact Top8) - API    http://127.0.0.1:$Port" -ForegroundColor Gray
-    Write-Host "  [7] Inkling-2 Quick CLI Test  (128 tokens, balanced)" -ForegroundColor Gray
-    Write-Host "  [8] Inkling-2 PC Benchmark    (Measure real tok/s)" -ForegroundColor Magenta
-    $choice = (Read-Host "`nChoice [1-8, default=1]").Trim()
+    Write-Host "  [4] Qwen4 35B-A3B GSQ-RCO IQ3_XXS (Fast Chat, NoThink) - Web UI http://127.0.0.1:8081" -ForegroundColor Green
+    Write-Host "  [5] Qwen4 35B-A3B GSQ-RCO IQ3_XXS (Chat, Thinking ON)  - Web UI http://127.0.0.1:8081" -ForegroundColor Cyan
+    Write-Host "  [6] Qwen4 35B-A3B GSQ-RCO IQ2_S   (6GB/16GB Light)     - Web UI http://127.0.0.1:8081" -ForegroundColor White
+    Write-Host "  [7] Inkling-2 Balanced Server (AD-IQ2_S, CA-TopK)      - API    http://127.0.0.1:$Port" -ForegroundColor Yellow
+    Write-Host "  [8] Inkling-2 Turbo Server    (Max speed, CA-TopK)     - API    http://127.0.0.1:$Port" -ForegroundColor Yellow
+    Write-Host "  [9] Inkling-2 Quick CLI Test  (128 tokens, balanced)" -ForegroundColor Gray
+    Write-Host "  [10] Inkling-2 PC Benchmark   (Measure real tok/s)" -ForegroundColor Magenta
+    $choice = (Read-Host "`nChoice [1-10, default=1]").Trim()
     switch ($choice) {
-        "2" { $gemmaMode = "it-think" }
-        "3" { $gemmaMode = "base" }
-        "4" { $Profile = "balanced"; $Action = "server" }
-        "5" { $Profile = "turbo";    $Action = "server" }
-        "6" { $Profile = "quality";  $Action = "server" }
-        "7" { $Profile = "balanced"; $Action = "cli" }
-        "8" { $Profile = "balanced"; $Action = "bench" }
+        "2"  { $gemmaMode = "it-think" }
+        "3"  { $gemmaMode = "base" }
+        "4"  { $qwen4Mode = "iq3-fast" }
+        "5"  { $qwen4Mode = "iq3-think" }
+        "6"  { $qwen4Mode = "iq2-fast" }
+        "7"  { $Profile = "balanced"; $Action = "server" }
+        "8"  { $Profile = "turbo";    $Action = "server" }
+        "9"  { $Profile = "balanced"; $Action = "cli" }
+        "10" { $Profile = "balanced"; $Action = "bench" }
         default { $gemmaMode = "it-fast" }
     }
 
     if ($Context -le 0 -and $Action -ne "bench") {
-        $defaultCtx = if ($gemmaMode) { 8192 } else { 8192 }
-        $ctxIn = (Read-Host "Context length (e.g. 4096, 8k, 16k, 32k; Enter=$defaultCtx)").Trim().ToLower()
+        $defaultCtx = 8192
+        $ctxIn = (Read-Host "Context length (e.g. 4096, 8k, 16k, 32k, 64k; Enter=$defaultCtx)").Trim().ToLower()
         if (-not $ctxIn) {
             $Context = $defaultCtx
         } elseif ($ctxIn -match '^(\d+)k$') {
@@ -89,7 +94,7 @@ if (-not $Profile -and -not $Action) {
 }
 
 if ($Context -le 0) {
-    $Context = if ($gemmaMode) { 8192 } else { 8192 }
+    $Context = 8192
 }
 
 if ($gemmaMode) {
@@ -98,6 +103,16 @@ if ($gemmaMode) {
         "it-fast"  { & $gemmaLauncher -Variant it -UseMtp -NoThinking -Port 8081 -Context $Context }
         "it-think" { & $gemmaLauncher -Variant it -UseMtp -Port 8081 -Context $Context }
         "base"     { & $gemmaLauncher -Variant base -Port 8082 -Context $Context }
+    }
+    return
+}
+
+if ($qwen4Mode) {
+    $qwen4Launcher = Join-Path $Root "scripts\windows\launch_qwen4_35b_a3b.ps1"
+    switch ($qwen4Mode) {
+        "iq3-fast"  { & $qwen4Launcher -Quant gsq-iq3_xxs -NoThinking -Port 8081 -Context $Context }
+        "iq3-think" { & $qwen4Launcher -Quant gsq-iq3_xxs -Port 8081 -Context $Context }
+        "iq2-fast"  { & $qwen4Launcher -Quant gsq-iq2_s   -NoThinking -Port 8081 -Context $Context }
     }
     return
 }

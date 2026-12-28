@@ -264,6 +264,53 @@
       },
       "quantizer": "tools/quantize_gemma4_base_iq3xxs.ps1 -DownloadQ8",
       "launcher": "scripts/windows/launch_gemma4_26b_a4b.ps1 -Variant base"
+    },
+    "qwen4-35b-a3b-gsq-iq3_xxs": {
+      "label": "Qwen4 35B-A3B GSQ-RCO IQ3_XXS (Post-Trained Instruct/Thinking, llama.cpp --moe-cache-fit)",
+      "description": "ISTA-DASLab GSQ-RCO IQ3_XXS (99.6% BF16 average; 14.47 GiB Shard 1, 11.3 GiB experts + 10.73 GiB shared IQ4_NL n-gram Shard 2). Built-in MTP at blk.40, 30 GDN + 10 sparse attention layers.",
+      "engine": "llama.cpp",
+      "model_repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+      "model_file": "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf",
+      "shared_ngram_repo": "unsloth/Qwen4-35B-A3B-GGUF",
+      "shared_ngram_file": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+      "size_gib": 14.47,
+      "experts_gib": 11.3,
+      "shared_ngram_gib": 10.73,
+      "default_context": 8192,
+      "default_kv_type": "q4_0",
+      "default_threads": 8,
+      "launcher": "scripts/windows/launch_qwen4_35b_a3b.ps1 -Quant gsq-iq3_xxs -NoThinking"
+    },
+    "qwen4-35b-a3b-gsq-iq2_s": {
+      "label": "Qwen4 35B-A3B GSQ-RCO IQ2_S (Lightweight 6GB VRAM / 16GB RAM, llama.cpp --moe-cache-fit)",
+      "description": "ISTA-DASLab GSQ-RCO IQ2_S (12.47 GiB Shard 1 + 10.73 GiB shared IQ4_NL n-gram Shard 2) for tight 6GB VRAM + 16GB RAM setups.",
+      "engine": "llama.cpp",
+      "model_repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF",
+      "model_file": "Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf",
+      "shared_ngram_repo": "unsloth/Qwen4-35B-A3B-GGUF",
+      "shared_ngram_file": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+      "size_gib": 12.47,
+      "shared_ngram_gib": 10.73,
+      "default_context": 8192,
+      "default_kv_type": "q4_0",
+      "default_threads": 8,
+      "launcher": "scripts/windows/launch_qwen4_35b_a3b.ps1 -Quant gsq-iq2_s -NoThinking"
+    },
+    "qwen4-35b-a3b-ud-iq2_s": {
+      "label": "Qwen4 35B-A3B Unsloth UD-IQ2_S (llama.cpp --moe-cache-fit)",
+      "description": "Unsloth UD-IQ2_S (13.06 GiB Shard 1, 10.7 GiB experts + 10.73 GiB shared IQ4_NL n-gram Shard 2).",
+      "engine": "llama.cpp",
+      "model_repo": "unsloth/Qwen4-35B-A3B-GGUF",
+      "model_file": "UD-IQ2_S/Qwen4-35B-A3B-UD-IQ2_S-00001-of-00002.gguf",
+      "shared_ngram_repo": "unsloth/Qwen4-35B-A3B-GGUF",
+      "shared_ngram_file": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
+      "size_gib": 13.06,
+      "experts_gib": 10.7,
+      "shared_ngram_gib": 10.73,
+      "default_context": 8192,
+      "default_kv_type": "q4_0",
+      "default_threads": 8,
+      "launcher": "scripts/windows/launch_qwen4_35b_a3b.ps1 -Quant ud-iq2_s -NoThinking"
     }
   }
 }
