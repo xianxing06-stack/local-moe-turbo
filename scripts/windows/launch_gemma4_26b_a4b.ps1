@@ -44,8 +44,9 @@ $PyExe = @(
 $LlamaServer = @(
     (Join-Path $Root "bin-llama-b13733\llama-server.exe"),
     (Join-Path $Root "bin\llama-server.exe"),
-    (Join-Path $Root "engines\llama.cpp\build\bin\Release\llama-server.exe")
-) | Where-Object { Test-Path $_ } | Select-Object -First 1
+    (Join-Path $Root "engines\llama.cpp\build\bin\Release\llama-server.exe"),
+    (Get-Command llama-server -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
+) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 
 if (-not $LlamaServer) { throw "llama-server.exe not found." }
 $BinDir = Split-Path $LlamaServer -Parent
@@ -103,7 +104,11 @@ $totalKvTokens = $Context * $Parallel
 if ($totalKvTokens -gt 4096) {
     $kvExtraMib = [int][math]::Ceiling((($totalKvTokens - 4096) / 4096.0) * 100.0)
 }
-$fullGpuThreshold = (if ($hasMtp) { 13100 } else { 12600 }) + $kvExtraMib
+if ($hasMtp) {
+    $fullGpuThreshold = 13100 + $kvExtraMib
+} else {
+    $fullGpuThreshold = 12600 + $kvExtraMib
+}
 $useHybridCache = $true
 $effCache = 0
 
