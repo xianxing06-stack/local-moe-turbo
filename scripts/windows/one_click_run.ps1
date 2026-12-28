@@ -1,12 +1,11 @@
 <#
 .SYNOPSIS
-    Zero-setup 1-click Windows 11 runner for Inkling-2-Mini-Base on RTX 3050 6GB + i5-13420H + 16GB RAM.
+    Zero-setup 1-click Windows launcher for Local MoE Turbo (Gemma 4 26B-A4B & Inkling-2-Mini-Base).
 .DESCRIPTION
-    Works automatically inside the prebuilt portable ZIP (no Visual Studio, CUDA Toolkit, or Python required!)
-    as well as a local source checkout:
-      1. Checks RTX 3050 free VRAM & Windows 11 Sysmem Fallback best practices.
-      2. Auto-downloads Inkling-2-Mini-Base-AD-IQ2_S.gguf (10.84 GiB, resumable) if missing.
-      3. Offers a simple 1-key menu (default Enter = balanced OpenAI /v1/completions server on port 8080).
+    Works inside a prebuilt portable bundle as well as a local source checkout:
+      1. Checks free VRAM & system RAM headroom.
+      2. Offers a simple 1-key menu for Gemma 4 26B-A4B (IT + MTP / Base) and Inkling-2-Mini-Base.
+      3. Auto-downloads missing quantized models (resumable) on first run.
 #>
 [CmdletBinding()]
 param(
@@ -24,10 +23,69 @@ $ErrorActionPreference = "Stop"
 $Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 
 Write-Host "======================================================================" -ForegroundColor Cyan
-Write-Host "  Inkling-2-Mini-Base RTX 3050 6GB Turbo (Portable 1-Click Launcher)" -ForegroundColor Cyan
+Write-Host "  Local MoE Turbo (Gemma 4 26B-A4B / Inkling-2-Mini-Base Launcher)" -ForegroundColor Cyan
 Write-Host "======================================================================" -ForegroundColor Cyan
 
-# 1. Detect portable bundle vs source tree
+# 1. Pre-flight GPU & RAM check
+if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
+    $gpuCsv = (& nvidia-smi --query-gpu=name,memory.total,memory.free,driver_version --format=csv,noheader | Select-Object -First 1).Trim()
+    $freeMib = [int]((& nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | Select-Object -First 1).Trim())
+    Write-Host "[GPU] $gpuCsv" -ForegroundColor Green
+    if ($freeMib -lt 4600) {
+        Write-Host "[TIP] Free VRAM is $freeMib MiB (< 4,600 MiB). Close heavy GPU apps/tabs or assign browser to iGPU in Windows Graphics Settings." -ForegroundColor Yellow
+    }
+} else {
+    Write-Warning "nvidia-smi not found. Make sure an NVIDIA GPU driver is installed."
+}
+$osMem = Get-CimInstance Win32_OperatingSystem
+$freeRamGb = [math]::Round($osMem.FreePhysicalMemory / 1MB, 2)
+$totRamGb = [math]::Round($osMem.TotalVisibleMemorySize / 1MB, 2)
+Write-Host "[RAM] Free: $freeRamGb GiB / Total: $totRamGb GiB" -ForegroundColor Green
+if ($freeRamGb -lt 9.5) {
+    Write-Host "[TIP] Free RAM is under 9.5 GiB; auto-enabling IK2_HOST=mmap for Inkling-2 to avoid Windows pagefile thrashing." -ForegroundColor Yellow
+    $MmapHost = $true
+}
+
+# 2. Interactive mode picker when double-clicked with no arguments
+$gemmaMode = ""
+if (-not $Profile -and -not $Action) {
+    Write-Host ""
+    Write-Host "Select mode (press Enter for [1] Recommended):" -ForegroundColor White
+    Write-Host "  [1] Gemma 4 26B-A4B IT + MTP (Fast Chat, Thinking OFF) - Web UI http://127.0.0.1:8081" -ForegroundColor Green
+    Write-Host "  [2] Gemma 4 26B-A4B IT + MTP (Chat, Thinking ON)       - Web UI http://127.0.0.1:8081" -ForegroundColor Cyan
+    Write-Host "  [3] Gemma 4 26B-A4B Base (Raw /v1/completions)         - API    http://127.0.0.1:8082" -ForegroundColor White
+    Write-Host "  [4] Inkling-2 Balanced Server (AD-IQ2_S, CA-TopK)      - API    http://127.0.0.1:$Port" -ForegroundColor Yellow
+    Write-Host "  [5] Inkling-2 Turbo Server    (Max speed, CA-TopK)     - API    http://127.0.0.1:$Port" -ForegroundColor Yellow
+    Write-Host "  [6] Inkling-2 Quality Server  (AD-IQ3_XXS, Exact Top8) - API    http://127.0.0.1:$Port" -ForegroundColor Gray
+    Write-Host "  [7] Inkling-2 Quick CLI Test  (128 tokens, balanced)" -ForegroundColor Gray
+    Write-Host "  [8] Inkling-2 PC Benchmark    (Measure real tok/s)" -ForegroundColor Magenta
+    $choice = (Read-Host "`nChoice [1-8, default=1]").Trim()
+    switch ($choice) {
+        "2" { $gemmaMode = "it-think" }
+        "3" { $gemmaMode = "base" }
+        "4" { $Profile = "balanced"; $Action = "server" }
+        "5" { $Profile = "turbo";    $Action = "server" }
+        "6" { $Profile = "quality";  $Action = "server" }
+        "7" { $Profile = "balanced"; $Action = "cli" }
+        "8" { $Profile = "balanced"; $Action = "bench" }
+        default { $gemmaMode = "it-fast" }
+    }
+}
+
+if ($gemmaMode) {
+    $gemmaLauncher = Join-Path $Root "scripts\windows\launch_gemma4_26b_a4b.ps1"
+    switch ($gemmaMode) {
+        "it-fast"  { & $gemmaLauncher -Variant it -UseMtp -NoThinking -Port 8081 }
+        "it-think" { & $gemmaLauncher -Variant it -UseMtp -Port 8081 }
+        "base"     { & $gemmaLauncher -Variant base -Port 8082 }
+    }
+    return
+}
+
+if (-not $Profile) { $Profile = "balanced" }
+if (-not $Action)  { $Action = "server" }
+
+# 3. Detect portable bundle vs source tree for Inkling-2 (Mantissa)
 $PyExe = @(
     (Join-Path $Root "python\python.exe"),
     (Get-Command python -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }),
@@ -35,7 +93,7 @@ $PyExe = @(
 ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 
 if (-not $PyExe) {
-    throw "Python was not found. Use the prebuilt portable ZIP from GitHub Releases (includes embedded Python) or install Python 3.12."
+    throw "Python was not found. Use the prebuilt portable ZIP (includes embedded Python) or install Python 3.12."
 }
 
 $MantissaExe = @(
@@ -62,47 +120,6 @@ if (-not $MantissaDir) { throw "Mantissa serve\server.py not found." }
 
 $BinDir = Split-Path $MantissaExe -Parent
 $env:PATH = "$BinDir;$env:PATH"
-
-# 2. Pre-flight GPU & RAM check
-if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
-    $gpuCsv = (& nvidia-smi --query-gpu=name,memory.total,memory.free,driver_version --format=csv,noheader | Select-Object -First 1).Trim()
-    $freeMib = [int]((& nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | Select-Object -First 1).Trim())
-    Write-Host "[GPU] $gpuCsv" -ForegroundColor Green
-    if ($freeMib -lt 4600) {
-        Write-Host "[TIP] Free VRAM is $freeMib MiB (< 4,600 MiB). Close heavy browser tabs or set browser to Intel iGPU in Windows Graphics Settings." -ForegroundColor Yellow
-    }
-} else {
-    Write-Warning "nvidia-smi not found. Make sure an NVIDIA GeForce driver is installed."
-}
-$osMem = Get-CimInstance Win32_OperatingSystem
-$freeRamGb = [math]::Round($osMem.FreePhysicalMemory / 1MB, 2)
-$totRamGb = [math]::Round($osMem.TotalVisibleMemorySize / 1MB, 2)
-Write-Host "[RAM] Free: $freeRamGb GiB / Total: $totRamGb GiB" -ForegroundColor Green
-if ($freeRamGb -lt 9.5) {
-    Write-Host "[TIP] Free RAM is under 9.5 GiB; auto-enabling IK2_HOST=mmap to avoid Windows pagefile thrashing." -ForegroundColor Yellow
-    $MmapHost = $true
-}
-
-# 3. Interactive mode picker when double-clicked with no arguments
-if (-not $Profile -and -not $Action) {
-    Write-Host ""
-    Write-Host "Select mode (press Enter for [1] Recommended):" -ForegroundColor White
-    Write-Host "  [1] Balanced Server  - AD-IQ2_S (10.84 GiB) + CA-TopK balanced (~65 tok/s est., 99.21% Top-1)" -ForegroundColor Green
-    Write-Host "  [2] Turbo Server     - AD-IQ2_S / Base-6GB-Turbo + CA-TopK fast (~67-76 tok/s est., 98.82% Top-1)" -ForegroundColor Cyan
-    Write-Host "  [3] Quality Server   - AD-IQ3_XXS (11.79 GiB) + Exact Top-8 (~59 tok/s est., highest fidelity)" -ForegroundColor Yellow
-    Write-Host "  [4] Quick CLI Test   - Generate 128 tokens directly in this terminal (balanced)" -ForegroundColor White
-    Write-Host "  [5] PC Benchmark     - Measure real tok/s on your RTX 3050 6GB + i5-13420H" -ForegroundColor Magenta
-    $choice = (Read-Host "`nChoice [1-5, default=1]").Trim()
-    switch ($choice) {
-        "2" { $Profile = "turbo";    $Action = "server" }
-        "3" { $Profile = "quality";  $Action = "server" }
-        "4" { $Profile = "balanced"; $Action = "cli" }
-        "5" { $Profile = "balanced"; $Action = "bench" }
-        default { $Profile = "balanced"; $Action = "server" }
-    }
-}
-if (-not $Profile) { $Profile = "balanced" }
-if (-not $Action)  { $Action = "server" }
 
 $ProfilesJson = Get-Content (Join-Path $Root "configs\profiles.json") -Raw | ConvertFrom-Json
 $P = $ProfilesJson.profiles.$Profile
@@ -201,7 +218,7 @@ if ($Action -eq "server") {
     $ErrorActionPreference = $prevEap
     Read-Host "`nPress Enter to exit"
 } else {
-    Write-Host "`n[BENCH] Running RTX 3050 6GB benchmark (128 tokens, profile=$Profile)..." -ForegroundColor Magenta
+    Write-Host "`n[BENCH] Running Inkling-2 benchmark (128 tokens, profile=$Profile)..." -ForegroundColor Magenta
     $benchTokens = "371,151574,149879,150431,152612,809,11,153834,149910,167571,171493,149881,220,70070,20,11,160243,170127,149935,149891,149878,151765,11,150022,149891,149878,181428,149879,150527,34184,1739,156020,149910,151121,149880,150905,13,151373,149879,150114,150230,184226,163376,149884"
     $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     & $MantissaExe --model $ModelPath --max-context 4096 --chunk 512 --cache-gb $cacheGb --threads $Threads --eos $eos --tokens $benchTokens --gen 128

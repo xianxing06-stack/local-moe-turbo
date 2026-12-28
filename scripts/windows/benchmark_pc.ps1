@@ -3,7 +3,7 @@
     Automated throughput + VRAM/RAM telemetry benchmark across profiles on your Windows 11 PC.
 .DESCRIPTION
     Measures real decode tok/s, prompt prefill tok/s, CA-TopK miss skip rate, and peak GPU VRAM / system RAM
-    on RTX 3050 6GB + Core i5-13420H + 16GB DDR5, writing a JSON summary to eval/pc_benchmark_results.json.
+    on a consumer CUDA GPU + AVX2/AVX-VNNI CPU, writing a JSON summary to eval/pc_benchmark_results.json.
 .EXAMPLE
     .\scripts\windows\benchmark_pc.ps1
     .\scripts\windows\benchmark_pc.ps1 -Profiles balanced,turbo -GenTokens 256

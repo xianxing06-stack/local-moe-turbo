@@ -26,7 +26,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
-      - name: Checkout inkling2-base-rtx3050-turbo
+      - name: Checkout local-moe-turbo
         uses: actions/checkout@v4
 
       - name: Setup Python 3.12
@@ -104,7 +104,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 120
     steps:
-      - name: Checkout inkling2-base-rtx3050-turbo
+      - name: Checkout local-moe-turbo
         uses: actions/checkout@v4
 
       - name: Cache built Track B binaries (keyed on pins + patch + CUDA)
@@ -206,7 +206,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
-      - name: Checkout inkling2-base-rtx3050-turbo
+      - name: Checkout local-moe-turbo
         uses: actions/checkout@v4
 
       - name: Setup Python 3.12
@@ -344,10 +344,10 @@ jobs:
           $zip = "dist/inkling2-base-rtx3050-win64-cuda128-sm86.zip"
           $sha = "dist/inkling2-base-rtx3050-win64-cuda128-sm86.zip.sha256"
           $notes = @(
-            '# Inkling-2-Mini-Base RTX 3050 6GB Turbo (Windows x64 Portable, CUDA 12.8 sm_86 + AVX-VNNI)',
+            '# Local MoE Turbo (Windows x64 Portable, CUDA 12.8 + AVX-VNNI)',
             '',
             'Visual Studio / CUDA Toolkit / Python の手動インストール不要！',
-            'NVIDIA GeForce ドライバ (528+) だけでそのまま動作します。',
+            'NVIDIA GPU ドライバ (528+) だけで Gemma 4 26B-A4B / Inkling-2-Mini-Base がそのまま動作します。',
             '',
             '## 含まれるもの (全バイナリ・全 DLL 依存・トークナイザー・API 検証済み)',
             '- **Track A**: `mantissa-ik2.exe` (CUDA 12.8 sm_86 + Ampere IQ/Q2_0 MMA + AVX2/AVX-VNNI + CA-TopK + Loop-Core Cache), `ik2_cpu_test.exe`, `ik2_turbo_test.exe`',
@@ -367,5 +367,5 @@ jobs:
             gh release upload $tag $zip $sha --clobber
             gh release edit $tag --notes-file $notesFile
           } else {
-            gh release create $tag $zip $sha --title "Inkling-2-Mini-Base RTX 3050 6GB Turbo ($tag)" --notes-file $notesFile
+            gh release create $tag $zip $sha --title "Local MoE Turbo ($tag)" --notes-file $notesFile
           }

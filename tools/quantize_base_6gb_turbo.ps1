@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Builds the custom mixed-precision `Inkling-2-Mini-Base-6GB-Turbo.gguf` (~9.60 GiB, 3.16 BPW)
-    specifically engineered for RTX 3050 6GB VRAM + 16GB DDR5 RAM.
+    engineered for low-VRAM (6GB+) GPUs and 16GB+ system RAM.
 .DESCRIPTION
     Applies an asymmetric loop-aware quantization layout verified via `llama-quantize --dry-run`:
       - All attention & dense weights  : Q8_0 (matches Mantissa IK2_DENSE=q8 planar kernels)

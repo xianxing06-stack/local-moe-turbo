@@ -4,7 +4,7 @@ Inspects every *.exe and *.dll in a portable Windows bin/ directory and confirms
 every imported DLL resolves to either:
   1. A DLL bundled inside bin/,
   2. A Windows OS system DLL in System32 (or Windows API-set contract api-ms-win-* / ext-ms-*), or
-  3. An allowed NVIDIA GPU driver DLL (nvcuda.dll, nvml.dll) present on RTX 3050 PCs
+  3. An allowed NVIDIA GPU driver DLL (nvcuda.dll, nvml.dll) present on target NVIDIA PCs
      but absent on GPU-less GitHub Actions runners.
 """
 from __future__ import annotations
@@ -104,7 +104,7 @@ def main() -> int:
         print(f"[PE] {b.name:<28} ({len(imps):2d} imports)" + (f"  MISSING: {ext}" if ext else "  OK"), flush=True)
 
     if nvidia_refs:
-        print("[PE] NVIDIA driver DLL references (provided by GeForce driver on target RTX 3050 PC):", flush=True)
+        print("[PE] NVIDIA driver DLL references (provided by NVIDIA driver on target PC):", flush=True)
         for bn, dn in nvidia_refs:
             print(f"     - {bn} -> {dn}", flush=True)
 

@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
     Quantizes google/gemma-4-26B-A4B Base (from ggml-org/gemma-4-26B-A4B-GGUF Q8_0, 25.02 GiB) into
-    a ~10.63 GiB exact Unsloth UD-IQ3_XXS-matched GGUF for RTX 3050 6GB + 16GB RAM.
+    a ~10.63 GiB exact Unsloth UD-IQ3_XXS-matched GGUF for consumer GPUs (6GB+ VRAM, 16GB+ RAM).
 .DESCRIPTION
     Mirrors the exact verified tensor-type layout of unsloth/gemma-4-26B-A4B-it-GGUF (UD-IQ3_XXS):
       - token_embd.weight                     : Q6_K

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Resumable Hugging Face model & tokenizer downloader for Inkling-2-Mini-Base on RTX 3050 6GB.
+    Resumable Hugging Face model & tokenizer downloader for Inkling-2-Mini-Base (Local MoE Turbo).
 .PARAMETER Variant
     balanced      : Downloads AD-IQ2_S (10.84 GiB) + Inkling-2 tokenizer [Recommended]
     quality       : Downloads AD-IQ3_XXS (11.79 GiB) + Inkling-2 tokenizer
@@ -47,7 +47,7 @@ $MantissaRoot = @(
 
 $downloadedGguf = ""
 if ($Variant -eq "balanced" -or $Variant -eq "both") {
-    Write-Host "`n--- Downloading AD-IQ2_S (10.84 GiB, Recommended for RTX 3050 6GB + 16GB RAM) ---" -ForegroundColor Green
+    Write-Host "`n--- Downloading AD-IQ2_S (10.84 GiB, Recommended for 6GB+ VRAM + 16GB RAM) ---" -ForegroundColor Green
     Download-HfFile -Repo "AtomicChat/Inkling-2-Mini-Base-GGUF" -Filename "Inkling-2-Mini-Base-AD-IQ2_S.gguf" -OutDir $ModelsDir
     $downloadedGguf = Join-Path $ModelsDir "Inkling-2-Mini-Base-AD-IQ2_S.gguf"
 }

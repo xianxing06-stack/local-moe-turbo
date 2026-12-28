@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    One-command launcher for Inkling-2-Mini-Base on RTX 3050 Laptop 6GB + i5-13420H + 16GB RAM.
+    One-command launcher for Inkling-2-Mini-Base (Local MoE Turbo: CUDA + AVX2/AVX-VNNI hybrid).
 .PARAMETER Profile
     quality       : AD-IQ3_XXS, exact Top-8, 3-pass (~59 tok/s est., highest fidelity)
     balanced      : AD-IQ2_S, CA-TopK balanced (99.21% Top-1, KLD +0.006, ~65 tok/s est.) [Default]
@@ -57,7 +57,7 @@ if (-not (Test-Path $ModelPath)) {
 }
 
 Write-Host "================================================================" -ForegroundColor Cyan
-Write-Host "  Inkling-2-Mini-Base RTX 3050 6GB Turbo Launcher" -ForegroundColor Cyan
+Write-Host "  Local MoE Turbo — Inkling-2-Mini-Base Launcher" -ForegroundColor Cyan
 Write-Host "  Profile : $Profile ($($P.label))" -ForegroundColor White
 Write-Host "  Engine  : $Engine | Mode: $Mode | Context: $Context | Threads: $Threads" -ForegroundColor White
 Write-Host "  Model   : $ModelPath" -ForegroundColor White

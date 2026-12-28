@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the custom mixed-precision `Inkling-2-Mini-Base-6GB-Turbo.gguf` (~9.60 GiB, 3.16 BPW)
-# engineered for RTX 3050 6GB VRAM + 16GB DDR5 RAM (verified via llama-quantize --dry-run).
+# engineered for low-VRAM (6GB+) GPUs and 16GB+ system RAM (verified via llama-quantize --dry-run).
 #
 # Usage:
 #   ./tools/quantize_base_6gb_turbo.sh INPUT_BF16.gguf [OUTPUT.gguf] [IMATRIX.gguf] [--dry-run]

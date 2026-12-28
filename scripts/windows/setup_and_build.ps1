@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-    Turnkey Windows 11 environment check and CUDA sm_86 + AVX-VNNI build script
-    for Inkling-2-Mini-Base on RTX 3050 Laptop 6GB + Core i5-13420H + 16GB RAM.
+    Turnkey Windows 11 environment check and CUDA + AVX-VNNI build script
+    for Local MoE Turbo (Inkling-2-Mini-Base & llama.cpp engines).
 .DESCRIPTION
     Builds both engines cleanly from the patched repositories in engines/:
       - Track A (Primary):   mantissa-ik2-turbo  (CUDA sm_86 IQ/Q2_0 MMA + AVX2/AVX-VNNI CPU lane + CA-TopK)
@@ -68,7 +68,7 @@ if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
     $gpuInfo = & nvidia-smi --query-gpu=name,memory.total,memory.free,driver_version --format=csv,noheader
     Write-Host "[GPU] $gpuInfo" -ForegroundColor Green
 } else {
-    Write-Warning "nvidia-smi not found on PATH. Ensure latest NVIDIA GeForce Game Ready / Studio Driver is installed."
+    Write-Warning "nvidia-smi not found on PATH. Ensure the latest NVIDIA GPU Driver is installed."
 }
 
 # Check CUDA Toolkit (nvcc)
@@ -131,7 +131,7 @@ if ($Engine -eq "all" -or $Engine -eq "mantissa") {
     & cmake --build $bldDir --config Release --target mantissa-ik2 ik2_cpu_test ik2_turbo_test -j $Jobs
     if ($LASTEXITCODE -ne 0) { throw "Mantissa build failed." }
 
-    # Run host unit tests immediately on the user's i5-13420H (validates AVX-VNNI dispatch!)
+    # Run host unit tests immediately (validates AVX2 / AVX-VNNI dispatch)
     $cpuTest = @(
         (Join-Path $bldDir "ik2_cpu_test.exe"),
         (Join-Path $bldDir "Release\ik2_cpu_test.exe")

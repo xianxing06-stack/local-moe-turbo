@@ -1,15 +1,15 @@
 {
   "hardware_target": {
     "os": "Windows 11 / 10 (64-bit)",
-    "gpu": "NVIDIA GeForce RTX 3050 Laptop GPU 6GB GDDR6 (Ampere sm_86, 144-168 GB/s)",
-    "cpu": "Intel Core i5-13420H (4P+4E = 8 cores / 12 threads, AVX2 + AVX-VNNI)",
+    "gpu": "NVIDIA CUDA GPU (6GB+ VRAM; 6GB hybrid defaults + auto-scaling for 8GB/12GB+)",
+    "cpu": "x86-64 CPU with AVX2 / AVX-VNNI",
     "ram_gb": 16,
-    "notes": "Targets ~5.0-5.3 GiB free VRAM after Windows DWM and <=11.2 GiB host RAM to avoid Windows pagefile thrashing."
+    "notes": "Calibrated for 6GB+ VRAM (auto-scales up to full GPU offload on 12GB+ VRAM) and <=11.2 GiB host RAM to avoid Windows pagefile thrashing."
   },
   "profiles": {
     "quality": {
       "label": "Quality (Near-Lossless Top-8, 3-Pass)",
-      "description": "Highest quality on RTX 3050 6GB + 16GB RAM using AD-IQ3_XXS with exact Top-8 routing and full 3-pass loop.",
+      "description": "Highest quality on 6GB VRAM + 16GB RAM using AD-IQ3_XXS with exact Top-8 routing and full 3-pass loop.",
       "model_repo": "AtomicChat/Inkling-2-Mini-Base-GGUF",
       "model_file": "Inkling-2-Mini-Base-AD-IQ3_XXS.gguf",
       "size_gib": 11.79,
@@ -21,8 +21,8 @@
         "quant_reference_kld_vs_fp": 0.068,
         "runtime_topk_kld_vs_quant_base": 0.0,
         "top1_agreement_pct": 100.0,
-        "rtx3050_sim_vram_hit_pct": 82.74,
-        "rtx3050_sim_tok_s": 59.1
+        "sim_6gb_vram_hit_pct": 82.74,
+        "sim_6gb_tok_s": 59.1
       },
       "mantissa_env": {
         "IK2_AUTO": "0",
@@ -59,7 +59,7 @@
       "default_context": 8192,
       "default_threads": 8,
       "cache_gb": 5.2,
-      "empirical_rtx3050_metrics": {
+      "empirical_6gb_vram_metrics": {
         "measured_en_tok_s_mmap": 26.26,
         "measured_en_tok_s_pinned": 34.73,
         "vram_slots": 1022,
@@ -70,9 +70,9 @@
         "delta_ppl_vs_top8": 0.0062,
         "measured_mean_kld_vs_top8": 0.005978,
         "measured_top1_agreement_pct": 99.21,
-        "rtx3050_sim_vram_hit_pct": 83.25,
-        "rtx3050_sim_cpu_miss_reduction_pct": 43.76,
-        "rtx3050_sim_tok_s": 64.9
+        "sim_6gb_vram_hit_pct": 83.25,
+        "sim_6gb_cpu_miss_reduction_pct": 43.76,
+        "sim_6gb_tok_s": 64.9
       },
       "mantissa_env": {
         "IK2_AUTO": "0",
@@ -121,7 +121,7 @@
       "default_context": 8192,
       "default_threads": 8,
       "cache_gb": 5.3,
-      "empirical_rtx3050_metrics": {
+      "empirical_6gb_vram_metrics": {
         "measured_en_tok_s_mmap": 31.55,
         "measured_en_tok_s_pinned": 38.43,
         "measured_ja_tok_s_pinned": 38.17,
@@ -133,8 +133,8 @@
         "delta_ppl_vs_top8": 0.0154,
         "measured_mean_kld_vs_top8": 0.009397,
         "measured_top1_agreement_pct": 98.82,
-        "rtx3050_sim_tok_s_adiq2s": 66.7,
-        "rtx3050_sim_tok_s_6gb_turbo": 75.6
+        "sim_6gb_tok_s_adiq2s": 66.7,
+        "sim_6gb_tok_s_6gb_turbo": 75.6
       },
       "mantissa_env": {
         "IK2_AUTO": "0",
@@ -186,8 +186,8 @@
       "cache_gb": 5.3,
       "empirical_vm_metrics": {
         "target_avg_passes": 1.55,
-        "rtx3050_sim_tok_s_adiq2s": 92.0,
-        "rtx3050_sim_tok_s_6gb_turbo": 104.2,
+        "sim_6gb_tok_s_adiq2s": 92.0,
+        "sim_6gb_tok_s_6gb_turbo": 104.2,
         "fixed_base_warning": "Do NOT enable Pass-3 early-exit on fixed-3-pass Inkling-2-Mini-Base (measured fixed-2-pass PPL 2.359 vs 1.449, KLD 0.451)."
       },
       "mantissa_env": {
@@ -236,7 +236,7 @@
       "size_gib": 10.63,
       "default_context": 4096,
       "default_threads": 8,
-      "empirical_rtx3050_metrics": {
+      "empirical_6gb_vram_metrics": {
         "measured_en_tok_s_nomtp_c2200_sh05": 29.99,
         "measured_ja_tok_s_nomtp_c2200_sh05": 33.27,
         "measured_en_tok_s_mtp3_c1700_sh05": 27.42,
@@ -255,7 +255,7 @@
       "size_gib": 10.63,
       "default_context": 4096,
       "default_threads": 8,
-      "empirical_rtx3050_metrics": {
+      "empirical_6gb_vram_metrics": {
         "measured_en_tok_s_c2400_sh05": 31.06,
         "measured_ja_tok_s_c2400_sh05": 32.99,
         "measured_ja_tok_s_c2200_sh035": 33.52,
