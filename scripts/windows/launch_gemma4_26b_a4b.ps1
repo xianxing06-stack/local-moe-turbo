@@ -5,10 +5,11 @@
     Supports both variants on Windows 11 with llama.cpp MoE GPU expert cache + AVX-VNNI CPU hybrid execution:
       - -Variant it   : unsloth/gemma-4-26B-A4B-it-GGUF (gemma-4-26B-A4B-it-UD-IQ3_XXS.gguf, 10.63 GiB)
                         + optional MTP speculative drafter (MTP/mtp-gemma-4-26B-A4B-it-Q8_0.gguf, 0.43 GiB)
-      - -Variant base : google/gemma-4-26B-A4B Base (gemma-4-26B-A4B-Base-UD-IQ3_XXS.gguf, ~10.6 GiB)
+      - -Variant base : google/gemma-4-26B-A4B Base (gemma-4-26B-A4B-Base-UD-IQ3_XXS.gguf, 10.63 GiB)
                         built via .\tools\quantize_gemma4_base_iq3xxs.ps1 (no chat template; use /v1/completions)
 .EXAMPLE
     .\scripts\windows\launch_gemma4_26b_a4b.ps1 -Variant it -UseMtp
+    .\scripts\windows\launch_gemma4_26b_a4b.ps1 -Variant it -UseMtp -NoThinking
     .\scripts\windows\launch_gemma4_26b_a4b.ps1 -Variant base -Port 8082
 #>
 [CmdletBinding()]
@@ -16,9 +17,12 @@ param(
     [ValidateSet("it", "base")]
     [string]$Variant = "it",
     [switch]$UseMtp,
+    [switch]$NoThinking,
     [int]$DraftMax = 3,
     [int]$Port = 8081,
     [int]$Context = 4096,
+    [int]$Parallel = 1,
+    [int]$CacheRamMib = 512,
     [int]$Threads = 8,
     [int]$Ubatch = 512,
     [int]$MoeCacheMib = 0,
@@ -72,34 +76,87 @@ if ($Variant -eq "it") {
     $UseMtp = $false
 }
 
+# Detect live free VRAM (MiB) and free RAM (GiB) to prevent WDDM VRAM spill when Chrome/apps are open
+$freeVramMib = 0
+try {
+    $nvOut = & nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits 2>$null | Select-Object -First 1
+    if ($nvOut -and ($nvOut.Trim() -match '^\d+$')) {
+        $freeVramMib = [int]$nvOut.Trim()
+    }
+} catch {}
+
+$freeRamGib = 0.0
+try {
+    $osInfo = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+    if ($osInfo) {
+        $freeRamGib = [math]::Round($osInfo.FreePhysicalMemory / 1048576.0, 2)
+    }
+} catch {}
+
+# Empirically calibrated RTX 3050 6GB defaults with -np 1 and q8_0 KV (NOTE: never use q4_0 KV on Gemma 4):
+#   - Base overhead at -np 1 -c 4096: ~2260 MiB (no MTP) / ~2690 MiB (with MTP Q8_0)
+#   - Reserve ~450 MiB VRAM headroom for browser/DWM spikes so WDDM never spills into Shared GPU Memory
+$hasMtp = ($Variant -eq "it" -and $UseMtp -and (Test-Path $MtpPath))
+if ($MoeCacheMib -gt 0) {
+    $effCache = $MoeCacheMib
+} else {
+    $kvExtraMib = 0
+    $totalKvTokens = $Context * $Parallel
+    if ($totalKvTokens -gt 4096) {
+        $kvExtraMib = [int][math]::Ceiling((($totalKvTokens - 4096) / 4096.0) * 100.0)
+    }
+    if ($freeVramMib -gt 0) {
+        $baseOverhead = if ($hasMtp) { 2900 } else { 2450 }
+        $headroomMib  = 350
+        $maxCap       = if ($hasMtp) { 2050 } else { 2550 }
+        $rawCache     = $freeVramMib - $baseOverhead - $kvExtraMib - $headroomMib
+        $snapped      = [int]([math]::Floor($rawCache / 50.0) * 50)
+        $effCache     = [math]::Max(1200, [math]::Min($maxCap, $snapped))
+    } else {
+        $effCache = if ($hasMtp) { 1850 } else { 2350 }
+    }
+}
+
 $args = @(
     "-m", $ModelPath,
     "--host", "127.0.0.1",
     "--port", "$Port",
     "-ngl", "99",
     "-fa", "on",
+    "-np", "$Parallel",
     "-t", "$Threads",
     "-c", "$Context",
     "-ub", "$Ubatch",
     "-ctk", "q8_0",
-    "-ctv", "q8_0"
+    "-ctv", "q8_0",
+    "--cache-ram", "$CacheRamMib",
+    "-cmoe",
+    "--moe-cache-mib", "$effCache",
+    "--moe-cache-cpu-share", "$CpuShare"
 )
 
-# Empirically calibrated RTX 3050 6GB defaults:
-#   - No MTP (Base & IT): 2400 MiB, cpu-share 0.5 -> Base 31.1 EN / 33.0 JA / 29.8 Code tok/s
-#   - IT + MTP (0.43 GiB): 1700 MiB, cpu-share 0.5 -> IT 27.4 EN / 35.9 JA tok/s
-$effCache = if ($MoeCacheMib -gt 0) { $MoeCacheMib } elseif ($Variant -eq "it" -and $UseMtp) { 1700 } else { 2400 }
-$args += @("-cmoe", "--moe-cache-mib", "$effCache", "--moe-cache-cpu-share", "$CpuShare")
-
-if ($Variant -eq "it" -and $UseMtp -and (Test-Path $MtpPath)) {
+if ($hasMtp) {
     $args += @("-md", $MtpPath, "--spec-type", "draft-mtp", "--spec-draft-n-max", "$DraftMax")
 }
 
+if ($Variant -eq "it" -and $NoThinking) {
+    $args += @("--reasoning", "off")
+}
+
 Write-Host "======================================================================" -ForegroundColor Green
-Write-Host "  Gemma 4 26B-A4B ($Variant) RTX 3050 6GB Server -> http://127.0.0.1:$Port/v1" -ForegroundColor Green
+Write-Host "  Gemma 4 26B-A4B ($Variant) RTX 3050 6GB Server -> http://127.0.0.1:$Port" -ForegroundColor Green
+Write-Host "  API   : http://127.0.0.1:$Port/v1  (Web UI: http://127.0.0.1:$Port)" -ForegroundColor White
 Write-Host "  Model : $(Split-Path $ModelPath -Leaf)" -ForegroundColor White
-if ($Variant -eq "it" -and $UseMtp) {
+if ($hasMtp) {
     Write-Host "  MTP   : $(Split-Path $MtpPath -Leaf) (draft-mtp, n_max=$DraftMax)" -ForegroundColor Cyan
+}
+$thinkMode = if ($Variant -eq "it") { if ($NoThinking) { "off" } else { "auto (pass -NoThinking to disable)" } } else { "n/a" }
+Write-Host "  Config: -np $Parallel -c $Context --moe-cache-mib $effCache --moe-cache-cpu-share $CpuShare --cache-ram $CacheRamMib | thinking=$thinkMode" -ForegroundColor Gray
+if ($freeVramMib -gt 0 -or $freeRamGib -gt 0) {
+    Write-Host "  Host  : Free VRAM=$freeVramMib MiB | Free RAM=$freeRamGib GiB" -ForegroundColor Gray
+}
+if ($freeRamGib -gt 0 -and $freeRamGib -lt 8.5) {
+    Write-Host "  [WARN] Free RAM ($freeRamGib GiB) < 8.5 GiB: close heavy apps/tabs if first-turn speed drops due to SSD paging." -ForegroundColor Yellow
 }
 Write-Host "======================================================================" -ForegroundColor Green
 
