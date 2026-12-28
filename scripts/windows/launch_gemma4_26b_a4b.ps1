@@ -21,7 +21,7 @@ param(
     [switch]$NoThinking,
     [int]$DraftMax = 3,
     [int]$Port = 8081,
-    [int]$Context = 4096,
+    [int]$Context = 8192,
     [int]$Parallel = 1,
     [int]$CacheRamMib = 512,
     [int]$Threads = 8,
@@ -95,6 +95,8 @@ try {
     }
 } catch {}
 
+if ($Context -lt 512) { throw "Context must be >= 512 (got $Context)." }
+
 # Auto-size GPU MoE cache with -np 1 and q8_0 KV (NOTE: never use q4_0 KV on Gemma 4):
 #   - 12GB+ free VRAM (when -MoeCacheMib 0): full GPU offload (no -cmoe)
 #   - <12GB free VRAM: reserve ~350 MiB VRAM headroom so browser/DWM never trigger WDDM VRAM spill
@@ -102,7 +104,8 @@ $hasMtp = ($Variant -eq "it" -and $UseMtp -and (Test-Path $MtpPath))
 $kvExtraMib = 0
 $totalKvTokens = $Context * $Parallel
 if ($totalKvTokens -gt 4096) {
-    $kvExtraMib = [int][math]::Ceiling((($totalKvTokens - 4096) / 4096.0) * 100.0)
+    # Gemma 4 26B-A4B uses Hybrid SWA (25 SWA layers + 5 full-attention layers), so q8_0 KV grows ~60-90 MiB per +4096 tokens
+    $kvExtraMib = [int][math]::Ceiling((($totalKvTokens - 4096) / 4096.0) * 90.0)
 }
 if ($hasMtp) {
     $fullGpuThreshold = 13100 + $kvExtraMib
@@ -155,7 +158,7 @@ if ($Variant -eq "it" -and $NoThinking) {
 }
 
 Write-Host "======================================================================" -ForegroundColor Green
-Write-Host "  Local MoE Turbo — Gemma 4 26B-A4B ($Variant) -> http://127.0.0.1:$Port" -ForegroundColor Green
+Write-Host "  Local MoE Turbo - Gemma 4 26B-A4B ($Variant) -> http://127.0.0.1:$Port" -ForegroundColor Green
 Write-Host "  API   : http://127.0.0.1:$Port/v1  (Web UI: http://127.0.0.1:$Port)" -ForegroundColor White
 Write-Host "  Model : $(Split-Path $ModelPath -Leaf)" -ForegroundColor White
 if ($hasMtp) {

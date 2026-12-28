@@ -13,7 +13,7 @@ param(
     [ValidateSet("", "server", "cli", "bench")]
     [string]$Action = "",
     [int]$Port = 8080,
-    [int]$Context = 8192,
+    [int]$Context = 0,
     [int]$Threads = 8,
     [switch]$MmapHost
 )
@@ -70,14 +70,34 @@ if (-not $Profile -and -not $Action) {
         "8" { $Profile = "balanced"; $Action = "bench" }
         default { $gemmaMode = "it-fast" }
     }
+
+    if ($Context -le 0 -and $Action -ne "bench") {
+        $defaultCtx = if ($gemmaMode) { 8192 } else { 8192 }
+        $ctxIn = (Read-Host "Context length (e.g. 4096, 8k, 16k, 32k; Enter=$defaultCtx)").Trim().ToLower()
+        if (-not $ctxIn) {
+            $Context = $defaultCtx
+        } elseif ($ctxIn -match '^(\d+)k$') {
+            $Context = [int]$Matches[1] * 1024
+        } elseif ($ctxIn -match '^\d+$') {
+            $Context = [int]$ctxIn
+        } else {
+            Write-Host "[WARN] Invalid context '$ctxIn', using default $defaultCtx." -ForegroundColor Yellow
+            $Context = $defaultCtx
+        }
+        if ($Context -lt 512) { $Context = 512 }
+    }
+}
+
+if ($Context -le 0) {
+    $Context = if ($gemmaMode) { 8192 } else { 8192 }
 }
 
 if ($gemmaMode) {
     $gemmaLauncher = Join-Path $Root "scripts\windows\launch_gemma4_26b_a4b.ps1"
     switch ($gemmaMode) {
-        "it-fast"  { & $gemmaLauncher -Variant it -UseMtp -NoThinking -Port 8081 }
-        "it-think" { & $gemmaLauncher -Variant it -UseMtp -Port 8081 }
-        "base"     { & $gemmaLauncher -Variant base -Port 8082 }
+        "it-fast"  { & $gemmaLauncher -Variant it -UseMtp -NoThinking -Port 8081 -Context $Context }
+        "it-think" { & $gemmaLauncher -Variant it -UseMtp -Port 8081 -Context $Context }
+        "base"     { & $gemmaLauncher -Variant base -Port 8082 -Context $Context }
     }
     return
 }

@@ -26,15 +26,17 @@
 ### 起動コマンド（PowerShell）
 
 ```powershell
-# 1. 会話向け（IT + MTP、思考モード OFF で最速レスポンス）
-.\scripts\windows\launch_gemma4_26b_a4b.ps1 -Variant it -UseMtp -NoThinking
+# 1. 会話向け（IT + MTP、思考モード OFF で最速レスポンス / コンテキスト長指定可）
+.\scripts\windows\launch_gemma4_26b_a4b.ps1 -Variant it -UseMtp -NoThinking -Context 16384
 
 # 2. 会話向け（IT + MTP、思考モード ON）
 .\scripts\windows\launch_gemma4_26b_a4b.ps1 -Variant it -UseMtp
 
 # 3. Base モデル（生補完 /v1/completions、ポート 8082）
-.\scripts\windows\launch_gemma4_26b_a4b.ps1 -Variant base -Port 8082
+.\scripts\windows\launch_gemma4_26b_a4b.ps1 -Variant base -Port 8082 -Context 8192
 ```
+
+- **コンテキスト長の変更**: `RUN_ME_WINDOWS.bat` の起動時に入力（`4096` / `8k` / `16k` / `32k` など、Enter で既定 `8192`）、または `-Context <トークン数>` で指定できます。Gemma 4 はハイブリッド SWA 構造のため長文でも KV の VRAM 増加が小さく、指定したコンテキスト長に応じて `--moe-cache-mib` も自動調整されます。
 
 - **ブラウザでチャット**: 起動後 `http://127.0.0.1:8081` を開くだけで `llama-server` 内蔵 Web UI が使えます。
 - **OpenAI 互換 API**: `http://127.0.0.1:8081/v1`（Open WebUI / Cline / Python `openai` SDK などからそのまま接続可能）。
